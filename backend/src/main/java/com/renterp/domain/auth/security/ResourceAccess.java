@@ -417,7 +417,9 @@ public class ResourceAccess {
         moveOuts.findById(moveOutId).ifPresent(mo -> {
             // H1: the tenant may only withdraw a notice they gave themselves -
             // never one the owner gave them.
-            if (allowTenant && mo.isRequestedByTenant()) {
+            // After the owner approves, only the owner can cancel it.
+            if (allowTenant && mo.isRequestedByTenant()
+                    && mo.getStatus() == com.renterp.domain.moveout.entity.MoveOut.Status.NOTICE_GIVEN) {
                 membershipSelfOrManager(mo.getMembershipId());
             } else {
                 property(mo.getPropertyId(), Level.WRITE);

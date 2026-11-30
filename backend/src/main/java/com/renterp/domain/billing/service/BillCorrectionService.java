@@ -111,6 +111,7 @@ public class BillCorrectionService {
                 .penaltyAmount(orig.getPenaltyAmount())
                 .adjustmentsAmount(orig.getAdjustmentsAmount().add(delta))   // keeps totalDue invariant
                 .advanceAppliedAmount(orig.getAdvanceAppliedAmount())
+                .finalBill(orig.isFinalBill())
                 .previousBalance(orig.getPreviousBalance())
                 .subtotal(orig.getSubtotal())
                 .tdsAmount(orig.getTdsAmount())

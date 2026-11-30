@@ -29,6 +29,7 @@ public class TenantBillResponse {
     private final BigDecimal penaltyAmount;
     private final BigDecimal adjustmentsAmount;
     private final BigDecimal advanceAppliedAmount;
+    private final boolean finalBill;
     private final BigDecimal previousBalance;
     private final BigDecimal subtotal;
     private final BigDecimal tdsAmount;
@@ -67,6 +68,7 @@ public class TenantBillResponse {
         this.penaltyAmount = b.getPenaltyAmount();
         this.adjustmentsAmount = b.getAdjustmentsAmount();
         this.advanceAppliedAmount = b.getAdvanceAppliedAmount();
+        this.finalBill = b.isFinalBill();
         this.previousBalance = b.getPreviousBalance();
         this.subtotal = b.getSubtotal();
         this.tdsAmount = b.getTdsAmount();

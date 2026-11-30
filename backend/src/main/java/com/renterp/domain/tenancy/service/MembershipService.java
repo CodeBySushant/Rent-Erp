@@ -147,7 +147,9 @@ public class MembershipService {
     public MembershipResponse terminateDirect(UUID id, TerminateMembershipRequest req) {
         requireMembership(id);
         long open = count("select count(mo) from MoveOut mo where mo.membershipId = :id and mo.status = :s",
-                id, com.renterp.domain.moveout.entity.MoveOut.Status.NOTICE_GIVEN);
+                id, com.renterp.domain.moveout.entity.MoveOut.Status.NOTICE_GIVEN)
+                + count("select count(mo) from MoveOut mo where mo.membershipId = :id and mo.status = :s",
+                id, com.renterp.domain.moveout.entity.MoveOut.Status.APPROVED);
         long pending = count("select count(p) from Payment p where p.membershipId = :id and p.status = :s",
                 id, com.renterp.domain.payment.entity.Payment.Status.PENDING);
         long held = count("select count(d) from TenantDeposit d where d.membershipId = :id and d.status = :s "

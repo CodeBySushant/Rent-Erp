@@ -23,6 +23,7 @@ public class TenantFinanceController {
     private final TenantAdvanceRentService advanceService;
     private final TenantOpeningBalanceService openingBalanceService;
     private final RentIncrementService rentIncrementService;
+    private final AdvanceLedgerService advanceLedgerService;
 
     private final ResourceAccess access;
 
@@ -30,12 +31,14 @@ public class TenantFinanceController {
             TenantDepositService depositService,
                                     TenantAdvanceRentService advanceService,
                                     TenantOpeningBalanceService openingBalanceService,
-                                    RentIncrementService rentIncrementService) {
+                                    RentIncrementService rentIncrementService,
+                                    AdvanceLedgerService advanceLedgerService) {
         this.access = access;
         this.depositService = depositService;
         this.advanceService = advanceService;
         this.openingBalanceService = openingBalanceService;
         this.rentIncrementService = rentIncrementService;
+        this.advanceLedgerService = advanceLedgerService;
     }
 
     // ── Deposit — one per membership ─────────────────────────
@@ -77,6 +80,13 @@ public class TenantFinanceController {
     public ResponseEntity<ApiResponse<List<AdvanceRentResponse>>> listAdvance(@PathVariable UUID mid) {
         access.membership(mid, ResourceAccess.Level.READ);
         return ResponseEntity.ok(ApiResponse.success("Advance rent fetched", advanceService.listForMembership(mid)));
+    }
+
+    /** Advance history: received, used on bills, refunded, and the unused balance (V34). */
+    @GetMapping("/api/v1/memberships/{mid}/advance-ledger")
+    public ResponseEntity<ApiResponse<AdvanceLedgerResponse>> advanceLedger(@PathVariable UUID mid) {
+        access.membership(mid, ResourceAccess.Level.READ);
+        return ResponseEntity.ok(ApiResponse.success("Advance ledger fetched", advanceLedgerService.ledger(mid)));
     }
 
     @GetMapping("/api/v1/advance-rent/{id}")

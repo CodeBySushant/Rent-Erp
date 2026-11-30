@@ -36,6 +36,8 @@ final class NotificationText {
             Map.entry(Type.JOIN_REJECTED, new String[]{"Join request rejected", "जुड़ने का अनुरोध अस्वीकार",
                     "सामेल हुने अनुरोध अस्वीकार भयो"}),
             Map.entry(Type.MOVE_OUT_NOTICE, new String[]{"Move-out notice", "कमरा छोड़ने की सूचना", "कोठा छोड्ने सूचना"}),
+            Map.entry(Type.MOVE_OUT_APPROVED, new String[]{"Move-out approved", "कमरा छोड़ने की मंज़ूरी मिली",
+                    "कोठा छोड्ने स्वीकृत भयो"}),
             Map.entry(Type.MOVE_OUT_SETTLED, new String[]{"Move-out settled", "कमरा छोड़ने का हिसाब पूरा",
                     "कोठा छोड्ने हिसाब मिलान भयो"}),
             Map.entry(Type.SUPPORT_TICKET_RESOLVED, new String[]{"Support replied", "सहायता टीम ने जवाब दिया",

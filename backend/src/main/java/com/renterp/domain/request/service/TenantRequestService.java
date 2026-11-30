@@ -150,8 +150,13 @@ public class TenantRequestService {
         r.setDecidedAt(Instant.now());
 
         if (r.getType() == Type.VACATE) {
-            boolean open = moveOuts.findFirstByMembershipIdAndStatus(r.getMembershipId(), MoveOut.Status.NOTICE_GIVEN).isPresent();
-            if (!open) {
+            java.util.Optional<MoveOut> open = moveOuts.findFirstByMembershipIdAndStatusIn(r.getMembershipId(), MoveOut.OPEN);
+            if (open.isPresent()) {
+                // Approving the vacate request approves the tenant's own notice too.
+                if (open.get().getStatus() == MoveOut.Status.NOTICE_GIVEN) {
+                    moveOutService.approve(open.get().getId());
+                }
+            } else {
                 MoveOutNoticeRequest notice = new MoveOutNoticeRequest();
                 notice.setPlannedMoveOutBs(req.getEffectiveDateBs() != null ? req.getEffectiveDateBs() : r.getPreferredDateBs());
                 notice.setReason(r.getTitle());

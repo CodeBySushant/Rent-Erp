@@ -32,6 +32,7 @@ import com.renterp.domain.tenancy.service.MembershipService;
 import com.renterp.domain.tenantfinance.entity.TenantDeposit;
 import com.renterp.domain.tenantfinance.entity.TenantDeposit.DepositStatus;
 import com.renterp.domain.tenantfinance.repository.TenantDepositRepository;
+import com.renterp.domain.tenantfinance.service.AdvanceLedgerService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.stereotype.Service;
@@ -46,7 +47,12 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Move-out (Phase 7): notice → settlement.
+ * Move-out (Phase 7): notice → owner's approval → settlement.
+ *
+ * <p>A tenant's notice waits for the owner's approval; a notice the owner gives
+ * is approved at once. After approval the billing run for the move-out month
+ * makes the final bill, where the unused advance pays the last month's rent
+ * (V34). At settlement whatever advance is still unused is refunded.
  *
  * <p>Settlement, in one transaction: the held deposit pays the tenant's unpaid
  * bills oldest first (each as an approved payment, so a bill is reduced once
@@ -75,12 +81,14 @@ public class MoveOutService {
     private final RoomAssignmentRepository assignments;
     private final RoomRepository rooms;
     private final AccessGuard guard;
+    private final AdvanceLedgerService advanceLedger;
 
     public MoveOutService(MoveOutRepository moveOuts, TenantPropertyMembershipRepository memberships,
                           TenantProfileRepository profiles, PropertyRepository properties, TenantBillRepository bills,
                           TenantDepositRepository deposits, PaymentRepository payments, PaymentService paymentService,
                           MembershipService membershipService, RoomAssignmentRepository assignments,
-                          RoomRepository rooms, AccessGuard guard, NotificationService notifier) {
+                          RoomRepository rooms, AccessGuard guard, NotificationService notifier,
+                          AdvanceLedgerService advanceLedger) {
         this.moveOuts = moveOuts;
         this.memberships = memberships;
         this.profiles = profiles;
@@ -94,13 +102,14 @@ public class MoveOutService {
         this.rooms = rooms;
         this.guard = guard;
         this.notifier = notifier;
+        this.advanceLedger = advanceLedger;
     }
 
     @Transactional
     public MoveOutResponse giveNotice(UUID membershipId, MoveOutNoticeRequest req) {
         AuthUser user = guard.requireUser();
         TenantPropertyMembership m = activeMembership(membershipId);
-        if (moveOuts.findFirstByMembershipIdAndStatus(membershipId, Status.NOTICE_GIVEN).isPresent()) {
+        if (moveOuts.findFirstByMembershipIdAndStatusIn(membershipId, MoveOut.OPEN).isPresent()) {
             throw ApiException.conflict("MOVE_OUT_PENDING", "A move-out notice is already open for this tenant.");
         }
         String today = BsCalendar.today();
@@ -115,7 +124,10 @@ public class MoveOutService {
         MoveOut saved = moveOuts.save(MoveOut.builder()
                 .membershipId(membershipId)
                 .propertyId(m.getPropertyId())
-                .status(Status.NOTICE_GIVEN)
+                // The owner's own notice needs no separate approval.
+                .status(byTenant ? Status.NOTICE_GIVEN : Status.APPROVED)
+                .approvedBy(byTenant ? null : user.userId())
+                .approvedAt(byTenant ? null : Instant.now())
                 .requestedBy(user.userId())
                 .requestedByTenant(byTenant)
                 .noticeDateBs(today)
@@ -140,9 +152,32 @@ public class MoveOutService {
         return moveOuts.findFirstByMembershipIdOrderByCreatedAtDesc(membershipId).map(this::response);
     }
 
+    /** The owner approves the tenant's request to move out. */
+    @Transactional
+    public MoveOutResponse approve(UUID moveOutId) {
+        AuthUser user = guard.requireUser();
+        MoveOut mo = lockOpen(moveOutId);
+        if (mo.getStatus() != Status.NOTICE_GIVEN) {
+            throw ApiException.conflict("MOVE_OUT_APPROVED", "This move-out is already approved.");
+        }
+        activeMembership(mo.getMembershipId());
+        markApproved(mo, user.userId());
+        MoveOut saved = moveOuts.save(mo);
+        log.info("Move-out approved — membership: {}, date: {}", mo.getMembershipId(), mo.getPlannedMoveOutBs());
+        notifier.toTenant(mo.getMembershipId(), Notification.Type.MOVE_OUT_APPROVED,
+                mo.getPlannedMoveOutBs(), "MOVE_OUT", saved.getId());
+        return response(saved);
+    }
+
     @Transactional
     public MoveOutResponse cancel(UUID moveOutId) {
         MoveOut mo = lockOpen(moveOutId);
+        // The final bill already used the advance: cancel that bill first so the
+        // advance goes back to the tenant's unused balance.
+        if (mo.getStatus() == Status.APPROVED && advanceLedger.hasFinalBill(mo.getMembershipId())) {
+            throw ApiException.conflict("FINAL_BILL_EXISTS",
+                    "The final bill is already made. Cancel that month's billing run first, then cancel the move-out.");
+        }
         mo.setStatus(Status.CANCELLED);
         mo.setCancelledAt(Instant.now());
         return response(moveOuts.save(mo));
@@ -152,6 +187,9 @@ public class MoveOutService {
     public MoveOutResponse settle(UUID moveOutId, SettleMoveOutRequest req) {
         AuthUser user = guard.requireUser();
         MoveOut mo = lockOpen(moveOutId);
+        if (mo.getStatus() == Status.NOTICE_GIVEN) {
+            markApproved(mo, user.userId());   // settling is the owner's approval
+        }
         requireDate(req.getMovedOutBs());
         TenantPropertyMembership m = activeMembership(mo.getMembershipId());
         if (req.getMovedOutBs().compareTo(m.getStartedAtBs()) < 0) {
@@ -167,6 +205,9 @@ public class MoveOutService {
         Optional<TenantDeposit> deposit = deposits.findByMembershipId(m.getId())
                 .filter(d -> d.getStatus() == DepositStatus.HELD);
         BigDecimal held = deposit.map(TenantDeposit::getAmount).orElse(BigDecimal.ZERO);
+        // Advance: what the final bill used, and what is still unused (refunded).
+        BigDecimal advanceRefund = advanceLedger.available(m.getId());
+        BigDecimal advanceOnFinal = finalBillAdvance(m.getId());
         BigDecimal finalCharges = nz(req.getFinalCharges());
         BigDecimal deductions = nz(req.getDeductions());
 
@@ -213,12 +254,17 @@ public class MoveOutService {
         mo.setDepositApplied(held.subtract(refund));
         mo.setRefundAmount(refund);
         mo.setTenantStillOwes(stillOwes);
+        mo.setAdvanceHeld(advanceOnFinal.add(advanceRefund));
+        mo.setAdvanceApplied(advanceOnFinal);
+        mo.setAdvanceRefund(advanceRefund);
+        advanceLedger.closeAtSettlement(m.getId(), advanceRefund);
         mo.setSettledBy(user.userId());
         mo.setSettledAt(Instant.now());
         MoveOut saved = moveOuts.save(mo);
-        log.info("Move-out settled — membership: {}, refund: {}, still owes: {}", m.getId(), refund, stillOwes);
+        log.info("Move-out settled — membership: {}, refund: {}, advance refund: {}, still owes: {}",
+                m.getId(), refund, advanceRefund, stillOwes);
         notifier.toTenant(m.getId(), Notification.Type.MOVE_OUT_SETTLED,
-                "Refund " + NotificationService.rs(refund)
+                "Refund " + NotificationService.rs(refund.add(advanceRefund))
                         + (stillOwes.signum() > 0 ? " · still owed " + NotificationService.rs(stillOwes) : ""),
                 "MOVE_OUT", saved.getId());
         return response(saved);
@@ -236,10 +282,24 @@ public class MoveOutService {
     private MoveOut lockOpen(UUID id) {
         MoveOut mo = moveOuts.findByIdForUpdate(id)
                 .orElseThrow(() -> ApiException.notFound("MOVE_OUT_NOT_FOUND", "Move-out not found."));
-        if (mo.getStatus() != Status.NOTICE_GIVEN) {
+        if (!mo.getStatus().isOpen()) {
             throw ApiException.conflict("MOVE_OUT_CLOSED", "This move-out is already " + mo.getStatus().name().toLowerCase() + ".");
         }
         return mo;
+    }
+
+    private static void markApproved(MoveOut mo, UUID by) {
+        mo.setStatus(Status.APPROVED);
+        mo.setApprovedBy(by);
+        mo.setApprovedAt(Instant.now());
+    }
+
+    /** Advance the final bill used (0 when it has not been made). */
+    private BigDecimal finalBillAdvance(UUID membershipId) {
+        return bills.findByMembershipIdAndStatusNot(membershipId, TenantBill.Status.CANCELLED).stream()
+                .filter(TenantBill::isFinalBill)
+                .map(TenantBill::getAdvanceAppliedAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private TenantPropertyMembership activeMembership(UUID id) {
@@ -268,13 +328,17 @@ public class MoveOutService {
                 .stream().map(Room::getName).sorted().collect(Collectors.joining(", "));
         BigDecimal previewOutstanding = null;
         BigDecimal previewDeposit = null;
-        if (mo.getStatus() == Status.NOTICE_GIVEN) {
+        BigDecimal previewAdvance = null;
+        boolean finalBillMade = advanceLedger.hasFinalBill(mo.getMembershipId());
+        if (mo.getStatus().isOpen()) {
+            previewAdvance = advanceLedger.available(mo.getMembershipId());
             previewOutstanding = sum(unpaidBills(mo.getMembershipId()));
             previewDeposit = deposits.findByMembershipId(mo.getMembershipId())
                     .filter(d -> d.getStatus() == DepositStatus.HELD)
                     .map(TenantDeposit::getAmount).orElse(BigDecimal.ZERO);
         }
-        return MoveOutResponse.of(mo, name, roomNames.isEmpty() ? null : roomNames, previewOutstanding, previewDeposit);
+        return MoveOutResponse.of(mo, name, roomNames.isEmpty() ? null : roomNames, previewOutstanding, previewDeposit,
+                previewAdvance, finalBillMade);
     }
 
     private static BigDecimal sum(List<TenantBill> list) {
