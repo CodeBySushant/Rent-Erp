@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-/** A tenant's move-out: notice, then the owner's settlement (V19). */
+/** A tenant's move-out: notice, the owner's approval, then settlement (V19, V34). */
 @Entity
 @Table(name = "move_outs")
 @Getter
@@ -91,5 +91,34 @@ public class MoveOut extends BaseAuditEntity {
     @Column(name = "cancelled_at")
     private Instant cancelledAt;
 
-    public enum Status { NOTICE_GIVEN, SETTLED, CANCELLED }
+    // V34: the owner's approval, and the advance at settlement.
+    @Column(name = "approved_by", columnDefinition = "uuid")
+    private UUID approvedBy;
+
+    @Column(name = "approved_at")
+    private Instant approvedAt;
+
+    @Column(name = "advance_held", precision = 10, scale = 2)
+    private BigDecimal advanceHeld;
+
+    @Column(name = "advance_applied", precision = 10, scale = 2)
+    private BigDecimal advanceApplied;
+
+    @Column(name = "advance_refund", precision = 10, scale = 2)
+    private BigDecimal advanceRefund;
+
+    /**
+     * NOTICE_GIVEN: the tenant asked, waiting for the owner. APPROVED: the owner
+     * agreed (a notice the owner gives is approved at once); the bill for the
+     * move-out month becomes the final bill and uses the advance.
+     */
+    public enum Status {
+        NOTICE_GIVEN, APPROVED, SETTLED, CANCELLED;
+
+        public boolean isOpen() {
+            return this == NOTICE_GIVEN || this == APPROVED;
+        }
+    }
+
+    public static final java.util.List<Status> OPEN = java.util.List.of(Status.NOTICE_GIVEN, Status.APPROVED);
 }

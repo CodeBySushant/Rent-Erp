@@ -21,10 +21,12 @@ import com.renterp.domain.tenancy.entity.TenantPropertyMembership;
 import com.renterp.domain.tenancy.entity.TenantPropertyMembership.MembershipStatus;
 import com.renterp.domain.tenancy.repository.RoomAssignmentRepository;
 import com.renterp.domain.tenancy.repository.TenantPropertyMembershipRepository;
-import com.renterp.domain.tenantfinance.entity.TenantAdvanceRent;
 import com.renterp.domain.tenantfinance.entity.TenantOpeningBalance;
-import com.renterp.domain.tenantfinance.repository.TenantAdvanceRentRepository;
 import com.renterp.domain.tenantfinance.repository.TenantOpeningBalanceRepository;
+import com.renterp.domain.tenantfinance.service.AdvanceLedgerService;
+import com.renterp.domain.tenantfinance.service.AdvanceRules;
+import com.renterp.domain.moveout.entity.MoveOut;
+import com.renterp.domain.moveout.repository.MoveOutRepository;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.data.domain.Page;
@@ -74,8 +76,9 @@ public class BillingRunService {
     private final RoomAssignmentRepository assignmentRepository;
     private final ChargeTemplateRepository chargeRepository;
     private final TenantOpeningBalanceRepository openingBalanceRepository;
-    private final TenantAdvanceRentRepository advanceRepository;
     private final BillingRunProgressRepository progressRepository;
+    private final AdvanceLedgerService advanceLedger;
+    private final MoveOutRepository moveOutRepository;
     private final ElectricityEngine electricityEngine;
     private final BillingAsyncService asyncService;
     private final com.renterp.domain.structure.repository.RoomRepository roomRepository;
@@ -89,12 +92,15 @@ public class BillingRunService {
                              RoomAssignmentRepository assignmentRepository,
                              ChargeTemplateRepository chargeRepository,
                              TenantOpeningBalanceRepository openingBalanceRepository,
-                             TenantAdvanceRentRepository advanceRepository,
                              BillingRunProgressRepository progressRepository,
                              ElectricityEngine electricityEngine,
                              BillingAsyncService asyncService,
                              NotificationService notifier,
-                             com.renterp.domain.structure.repository.RoomRepository roomRepository) {
+                             com.renterp.domain.structure.repository.RoomRepository roomRepository,
+                             AdvanceLedgerService advanceLedger,
+                             MoveOutRepository moveOutRepository) {
+        this.advanceLedger = advanceLedger;
+        this.moveOutRepository = moveOutRepository;
         this.roomRepository = roomRepository;
         this.propertyRepository = propertyRepository;
         this.billingRunRepository = billingRunRepository;
@@ -105,7 +111,6 @@ public class BillingRunService {
         this.assignmentRepository = assignmentRepository;
         this.chargeRepository = chargeRepository;
         this.openingBalanceRepository = openingBalanceRepository;
-        this.advanceRepository = advanceRepository;
         this.progressRepository = progressRepository;
         this.electricityEngine = electricityEngine;
         this.asyncService = asyncService;
@@ -115,7 +120,7 @@ public class BillingRunService {
     // Internal per-membership working record while building the run.
     record BillContext(TenantPropertyMembership membership, String occStart, String occEnd,
                        int daysOccupied, int startDay, int endDay, BigDecimal rent,
-                       int roomWeight, List<UUID> roomIds, BigDecimal splitWeight) {}
+                       int roomWeight, List<UUID> roomIds, BigDecimal splitWeight, boolean finalBill) {}
 
     // ── Generate ─────────────────────────────────────────────────────────────
 
@@ -434,12 +439,17 @@ public class BillingRunService {
                         property.getTdsRatePercent() + "% of rent, withheld"));
             }
 
-            // Advance rent (T8) — consume available advance against rent, shown as a credit.
-            BigDecimal available = advanceAvailable(mid);
-            BigDecimal advanceApplied = rentAmt.min(available.max(BigDecimal.ZERO)).setScale(2, RoundingMode.HALF_UP);
-            if (advanceApplied.compareTo(BigDecimal.ZERO) > 0) {
-                items.add(new BillLineItem("Advance rent applied", "ADVANCE", null, null,
-                        advanceApplied.negate(), "prepaid rent consumed (T8)"));
+            // Advance rent (V34) — security for the last month only. Regular bills never
+            // use it; the final bill (month of an approved move-out) pays its rent from
+            // the unused advance, once. What is left is refunded at settlement.
+            BigDecimal advanceApplied = BillingMath.zero2();
+            if (ctx.finalBill()) {
+                BigDecimal available = advanceLedger.available(mid);
+                advanceApplied = AdvanceRules.appliedToFinalRent(rentAmt, available);
+                if (advanceApplied.signum() > 0) {
+                    items.add(new BillLineItem("Advance used for last month's rent", "ADVANCE", null, null,
+                            advanceApplied.negate(), AdvanceRules.finalBillNote(available, advanceApplied, rentAmt)));
+                }
             }
 
             // Total due. Component amounts are already the final reconciled shares (B9 remainder
@@ -471,6 +481,7 @@ public class BillingRunService {
                     .penaltyAmount(penaltyAmt)
                     .adjustmentsAmount(adjNet)
                     .advanceAppliedAmount(advanceApplied)
+                    .finalBill(ctx.finalBill())
                     .previousBalance(previousBalance)
                     .subtotal(subtotal)
                     .tdsAmount(tdsAmt)
@@ -543,6 +554,18 @@ public class BillingRunService {
             if (m.getEndedAtBs() != null && BsCalendar.daysBetween(m.getEndedAtBs(), occEnd) > 0) {
                 occEnd = m.getEndedAtBs();   // defensive; ACTIVE memberships normally have no end
             }
+            // V34: an approved move-out ends the stay on its date. The bill for the
+            // month it falls in is the final bill (once - a later run never repeats it).
+            boolean finalBill = false;
+            Optional<MoveOut> approved = moveOutRepository.findFirstByMembershipIdAndStatus(m.getId(), MoveOut.Status.APPROVED);
+            if (approved.isPresent()) {
+                String planned = approved.get().getPlannedMoveOutBs();
+                if (BsCalendar.daysBetween(planned, occEnd) > 0) {
+                    occEnd = planned;
+                }
+                finalBill = AdvanceRules.isFinalPeriod(planned, req.getPeriodStartBs(), req.getPeriodEndBs())
+                        && !advanceLedger.hasFinalBill(m.getId());
+            }
             if (BsCalendar.daysBetween(occStart, occEnd) < 0) {
                 continue;   // membership not active during this period
             }
@@ -569,7 +592,7 @@ public class BillingRunService {
                 }
             };
             billable.add(new BillContext(m, occStart, occEnd, daysOcc, startDay, endDay,
-                    rent, assignments.size(), roomIds, weight));
+                    rent, assignments.size(), roomIds, weight, finalBill));
         }
         return billable;
     }
@@ -784,22 +807,6 @@ public class BillingRunService {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
-
-    // Advance available = Σ active HELD advance amounts − Σ advance already applied on the
-    // membership's non-cancelled bills. Ledger-based, so a cancelled bill's consumption
-    // returns to the pool automatically.
-    private BigDecimal advanceAvailable(UUID membershipId) {
-        BigDecimal held = advanceRepository.findByMembershipIdOrderByCoveredFromBsAsc(membershipId).stream()
-                .filter(TenantAdvanceRent::isActive)
-                .filter(a -> a.getStatus() == TenantAdvanceRent.AdvanceStatus.HELD)
-                .map(TenantAdvanceRent::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal alreadyApplied = tenantBillRepository
-                .findByMembershipIdAndStatusNot(membershipId, TenantBill.Status.CANCELLED).stream()
-                .map(TenantBill::getAdvanceAppliedAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        return held.subtract(alreadyApplied);
-    }
 
     // ── H14: charges stopped during the period ───────────────────────────────
 

@@ -89,6 +89,11 @@ public class TenantBill extends BaseAuditEntity {
     @Builder.Default
     private BigDecimal advanceAppliedAmount = BigDecimal.ZERO;
 
+    /** The bill for the month of an approved move-out: the unused advance pays its rent (V34). */
+    @Column(name = "is_final_bill", nullable = false)
+    @Builder.Default
+    private boolean finalBill = false;
+
     @Column(name = "previous_balance", nullable = false, precision = 10, scale = 2)
     @Builder.Default
     private BigDecimal previousBalance = BigDecimal.ZERO;

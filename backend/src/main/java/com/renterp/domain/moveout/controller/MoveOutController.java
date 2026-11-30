@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
-/** Move-out notice (tenant or owner) and settlement (owner). */
+/** Move-out notice (tenant or owner), approval and settlement (owner). */
 @RestController
 public class MoveOutController {
 
@@ -39,6 +39,13 @@ public class MoveOutController {
     public ResponseEntity<ApiResponse<MoveOutResponse>> latest(@PathVariable UUID membershipId) {
         access.membership(membershipId, ResourceAccess.Level.READ);
         return ResponseEntity.ok(ApiResponse.success("Move-out fetched", service.latest(membershipId).orElse(null)));
+    }
+
+    /** Owner approves the tenant's move-out request (V34). */
+    @PostMapping("/api/v1/move-outs/{id}/approve")
+    public ResponseEntity<ApiResponse<MoveOutResponse>> approve(@PathVariable UUID id) {
+        access.moveOut(id, false);
+        return ResponseEntity.ok(ApiResponse.success("Move-out approved", service.approve(id)));
     }
 
     @PostMapping("/api/v1/move-outs/{id}/cancel")

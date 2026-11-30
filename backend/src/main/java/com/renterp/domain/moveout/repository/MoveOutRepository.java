@@ -24,6 +24,11 @@ public interface MoveOutRepository extends JpaRepository<MoveOut, UUID> {
 
     Optional<MoveOut> findFirstByMembershipIdAndStatus(UUID membershipId, Status status);
 
+    /** The open (asked or approved) move-out, if any. */
+    Optional<MoveOut> findFirstByMembershipIdAndStatusIn(UUID membershipId, java.util.Collection<Status> statuses);
+
+    List<MoveOut> findByMembershipIdAndStatus(UUID membershipId, Status status);
+
     List<MoveOut> findByPropertyIdAndStatusOrderByPlannedMoveOutBsAsc(UUID propertyId, Status status);
 
     List<MoveOut> findByPropertyIdOrderByCreatedAtDesc(UUID propertyId);
