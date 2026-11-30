@@ -88,6 +88,7 @@ public class TenantOnboardingService {
     private final UserRepository users;
     private final TenantProfileLinker linker;
     private final JoinRequestService joinRequests;
+    private final com.renterp.domain.charge.service.TenantChargeService tenantCharges;
 
     public TenantOnboardingService(PropertyRepository properties, RoomRepository rooms, FloorRepository floors,
                                    RoomAssignmentRepository assignments,
@@ -97,7 +98,9 @@ public class TenantOnboardingService {
                                    TenantAdvanceRentService advanceService,
                                    TenantOpeningBalanceService openingBalanceService,
                                    UserRepository users, TenantProfileLinker linker,
-                                   JoinRequestService joinRequests) {
+                                   JoinRequestService joinRequests,
+                                   com.renterp.domain.charge.service.TenantChargeService tenantCharges) {
+        this.tenantCharges = tenantCharges;
         this.joinRequests = joinRequests;
         this.advanceService = advanceService;
         this.openingBalanceService = openingBalanceService;
@@ -148,6 +151,9 @@ public class TenantOnboardingService {
             throw ApiException.badRequest("OPENING_BALANCE_DIRECTION_REQUIRED",
                     "Say whether the opening balance is owed by the tenant or a credit to the tenant.");
         }
+
+        // V35: charges this tenant does not pay must be the property's own.
+        java.util.Set<UUID> excludedCharges = tenantCharges.validate(propertyId, req.getExcludedChargeIds());
 
         List<UUID> roomIds = req.chosenRoomIds();
         if (roomIds.isEmpty()) {
@@ -215,6 +221,10 @@ public class TenantOnboardingService {
             assignReq.setMonthlyRent(rents.get(i));
             RoomAssignmentResponse assignment = membershipService.assignRoom(membership.getId(), assignReq);
             assignmentIds.add(assignment.getId());
+        }
+
+        if (!excludedCharges.isEmpty()) {
+            tenantCharges.excludeForNewTenant(membership.getId(), excludedCharges);
         }
 
         UUID depositId = null;

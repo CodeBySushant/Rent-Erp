@@ -75,7 +75,8 @@ class TenantOnboardingFinanceTest {
         openings = mock(TenantOpeningBalanceService.class);
         service = new TenantOnboardingService(properties, rooms, floors, assignments,
                 mock(TenantPropertyMembershipRepository.class), profiles, membershipService,
-                deposits, advances, openings, users, mock(TenantProfileLinker.class), mock(JoinRequestService.class));
+                deposits, advances, openings, users, mock(TenantProfileLinker.class), mock(JoinRequestService.class),
+                mock(com.renterp.domain.charge.service.TenantChargeService.class));
 
         Property property = new Property();
         property.setId(propertyId);
