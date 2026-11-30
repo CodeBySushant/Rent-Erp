@@ -125,6 +125,13 @@ public class AddTenantRequest {
      */
     private UUID joinRequestId;
 
+    /**
+     * Optional (V35): the property charges this tenant does NOT pay. Absent or
+     * empty = every charge applies.
+     */
+    @Size(max = 100, message = "Too many charges")
+    private List<@NotNull(message = "excludedChargeIds cannot contain empty values") UUID> excludedChargeIds;
+
     /** {@link #roomIds} when sent, else the single {@link #roomId}, else empty. */
     public List<UUID> chosenRoomIds() {
         if (roomIds != null && !roomIds.isEmpty()) {

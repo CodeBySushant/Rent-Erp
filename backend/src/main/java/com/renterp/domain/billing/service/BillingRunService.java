@@ -13,6 +13,7 @@ import com.renterp.domain.billing.entity.BillingRun.TariffMode;
 import com.renterp.domain.billing.repository.*;
 import com.renterp.domain.charge.entity.ChargeTemplate;
 import com.renterp.domain.charge.repository.ChargeTemplateRepository;
+import com.renterp.domain.charge.service.TenantChargeService;
 import com.renterp.domain.property.entity.Property;
 import com.renterp.domain.property.entity.Property.*;
 import com.renterp.domain.property.repository.PropertyRepository;
@@ -79,6 +80,7 @@ public class BillingRunService {
     private final BillingRunProgressRepository progressRepository;
     private final AdvanceLedgerService advanceLedger;
     private final MoveOutRepository moveOutRepository;
+    private final TenantChargeService tenantCharges;
     private final ElectricityEngine electricityEngine;
     private final BillingAsyncService asyncService;
     private final com.renterp.domain.structure.repository.RoomRepository roomRepository;
@@ -98,7 +100,9 @@ public class BillingRunService {
                              NotificationService notifier,
                              com.renterp.domain.structure.repository.RoomRepository roomRepository,
                              AdvanceLedgerService advanceLedger,
-                             MoveOutRepository moveOutRepository) {
+                             MoveOutRepository moveOutRepository,
+                             TenantChargeService tenantCharges) {
+        this.tenantCharges = tenantCharges;
         this.advanceLedger = advanceLedger;
         this.moveOutRepository = moveOutRepository;
         this.roomRepository = roomRepository;
@@ -300,18 +304,25 @@ public class BillingRunService {
         List<ChargeTemplate> charges = chargeRepository.findBillableInPeriod(propertyId, req.getPeriodStartBs(),
                 java.util.EnumSet.of(ChargeTemplate.DeactivationMode.THIS_CYCLE_PRORATED,
                         ChargeTemplate.DeactivationMode.NEXT_CYCLE));
+        // V35: charges the owner turned off for a tenant. A SHARED charge is
+        // split only between the tenants it applies to.
+        Map<UUID, java.util.Set<UUID>> excludedCharges = tenantCharges.exclusionsFor(
+                billable.stream().map(ctx -> ctx.membership().getId()).toList());
         Map<UUID, Map<UUID, BigDecimal>> sharedChargeByMember = new LinkedHashMap<>();
         for (ChargeTemplate c : charges) {
             if (c.getSplitBasis() == ChargeTemplate.SplitBasis.SHARED) {
                 int lastDay = chargeLastDay(c, req, daysInPeriod);
                 List<SegmentEngine.MemberWindow> clipped = new ArrayList<>(n);
                 for (SegmentEngine.MemberWindow w : windows) {
+                    if (excludedCharges.getOrDefault(w.membershipId(), java.util.Set.of()).contains(c.getId())) {
+                        continue;
+                    }
                     clipped.add(new SegmentEngine.MemberWindow(w.membershipId(), w.startDay(),
                             Math.min(w.endDay(), lastDay), w.weight()));
                 }
                 BillingMath.SplitResult sr = SegmentEngine.splitShared(c.getAmount(), daysInPeriod, clipped, method, remainderTo);
                 Map<UUID, BigDecimal> byMember = new HashMap<>();
-                for (int i = 0; i < n; i++) byMember.put(windows.get(i).membershipId(), sr.shares().get(i));
+                for (int i = 0; i < clipped.size(); i++) byMember.put(clipped.get(i).membershipId(), sr.shares().get(i));
                 sharedChargeByMember.put(c.getId(), byMember);
             }
         }
@@ -369,7 +380,11 @@ public class BillingRunService {
 
             // Charge templates.
             BigDecimal chargesAmt = BillingMath.zero2();
+            java.util.Set<UUID> notMine = excludedCharges.getOrDefault(mid, java.util.Set.of());
             for (ChargeTemplate c : charges) {
+                if (notMine.contains(c.getId())) {
+                    continue;   // V35: the owner turned this charge off for this tenant
+                }
                 BigDecimal amt;
                 String note;
                 if (c.getSplitBasis() == ChargeTemplate.SplitBasis.SHARED) {
