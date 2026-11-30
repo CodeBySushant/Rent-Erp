@@ -21,6 +21,11 @@ public interface JoinRequestRepository extends JpaRepository<JoinRequest, UUID> 
     Optional<JoinRequest> findByTenantProfileIdAndPropertyIdAndStatus(
             UUID tenantProfileId, UUID propertyId, JoinRequestStatus status);
 
+    /** The request, locked for the transaction (approving it through Add Tenant). */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select j from JoinRequest j where j.id = :id")
+    Optional<JoinRequest> findByIdForUpdate(@Param("id") UUID id);
+
     Page<JoinRequest> findByPropertyId(UUID propertyId, Pageable pageable);
     Page<JoinRequest> findByPropertyIdAndStatus(UUID propertyId, JoinRequestStatus status, Pageable pageable);
     Page<JoinRequest> findByTenantProfileId(UUID tenantProfileId, Pageable pageable);
