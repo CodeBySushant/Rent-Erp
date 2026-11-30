@@ -51,6 +51,11 @@ import java.util.UUID;
  * nothing is kept: no tenant without a membership, no membership without a
  * room, no money record without a tenancy.
  *
+ * Join requests (owner, 30 Nov): approving a tenant's request opens this
+ * same Add Tenant form with their details filled in; sent with
+ * {@code joinRequestId}, the tenancy goes on the tenant's own profile and the
+ * request is accepted in the same transaction (see JoinRequestService).
+ *
  * Money (owner, 28 Nov): every tenant, new or already living there, can be
  * given the deposit and advance agreed and what of each is collected now,
  * plus an opening balance (owed by or credited to the tenant). The agreed
@@ -82,6 +87,7 @@ public class TenantOnboardingService {
     private final TenantOpeningBalanceService openingBalanceService;
     private final UserRepository users;
     private final TenantProfileLinker linker;
+    private final JoinRequestService joinRequests;
 
     public TenantOnboardingService(PropertyRepository properties, RoomRepository rooms, FloorRepository floors,
                                    RoomAssignmentRepository assignments,
@@ -90,7 +96,9 @@ public class TenantOnboardingService {
                                    TenantDepositService depositService,
                                    TenantAdvanceRentService advanceService,
                                    TenantOpeningBalanceService openingBalanceService,
-                                   UserRepository users, TenantProfileLinker linker) {
+                                   UserRepository users, TenantProfileLinker linker,
+                                   JoinRequestService joinRequests) {
+        this.joinRequests = joinRequests;
         this.advanceService = advanceService;
         this.openingBalanceService = openingBalanceService;
         this.users = users;
@@ -113,6 +121,11 @@ public class TenantOnboardingService {
         if (!property.isActive()) {
             throw ApiException.badRequest("PROPERTY_INACTIVE", "This property is no longer active.");
         }
+        // Approving a join request: the tenant's own profile and phone are used,
+        // whatever the form says, so no second profile is ever made.
+        JoinRequestService.Claim claim = req.getJoinRequestId() == null ? null
+                : joinRequests.claimForOnboarding(req.getJoinRequestId(), propertyId);
+        String phone = claim != null ? claim.phone() : req.getPhone();
         if (!BsCalendar.isValid(req.getMoveInDateBs())) {
             throw ApiException.badRequest("INVALID_DATE", "The move-in date is not a valid BS date.");
         }
@@ -164,7 +177,7 @@ public class TenantOnboardingService {
             locked.put(id, room);
         }
         List<Room> chosen = roomIds.stream().map(locked::get).toList();
-        if (memberships.countByPhoneAtProperty(req.getPhone(), propertyId, MembershipStatus.ACTIVE) > 0) {
+        if (memberships.countByPhoneAtProperty(phone, propertyId, MembershipStatus.ACTIVE) > 0) {
             throw ApiException.conflict("TENANT_ALREADY_ACTIVE",
                     "A tenant with this phone number already lives at this property.");
         }
@@ -173,8 +186,8 @@ public class TenantOnboardingService {
         // C8: when the phone already belongs to an app account, the tenancy goes
         // on that person's own profile (so they see it in the app at once)
         // instead of a second, unlinked profile.
-        Optional<User> appUser = users.findByPhoneAndActiveTrue(req.getPhone());
-        UUID profileId = null;
+        UUID profileId = claim != null ? claim.tenantProfileId() : null;
+        Optional<User> appUser = claim != null ? Optional.empty() : users.findByPhoneAndActiveTrue(req.getPhone());
         if (appUser.isPresent()) {
             Optional<TenantProfile> own = linker.linkForUser(appUser.get().getId(), req.getPhone());
             if (own.isPresent()) {
@@ -186,7 +199,8 @@ public class TenantOnboardingService {
         }
 
         TenantPropertyMembership membership = membershipService.createInternal(
-                profileId, propertyId, req.getMoveInDateBs(), req.getPaymentModelOverride(), null);
+                profileId, propertyId, req.getMoveInDateBs(), req.getPaymentModelOverride(),
+                claim != null ? claim.request().getId() : null);
         membership.setTotalMembers(req.chosenTotalMembers());
         membership.setAgreedDepositAmount(agreedOr(req.getAgreedDepositAmount(), depositCollected));
         membership.setAgreedAdvanceAmount(agreedOr(req.getAgreedAdvanceAmount(), advanceCollected));
@@ -233,6 +247,10 @@ public class TenantOnboardingService {
             openingReq.setAsOfBs(req.getMoveInDateBs());
             openingReq.setNotes("Entered at Add Tenant");
             openingId = openingBalanceService.create(membership.getId(), openingReq).getId();
+        }
+
+        if (claim != null) {
+            joinRequests.completeAccepted(claim.request(), membership.getId(), req.getMoveInDateBs());
         }
 
         log.info("Tenant added — membership: {}, rooms: {}, members: {}, deposit: {}, advance: {}, opening: {}",

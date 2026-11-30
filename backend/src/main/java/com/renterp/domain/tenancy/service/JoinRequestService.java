@@ -170,6 +170,46 @@ public class JoinRequestService {
         return MembershipResponse.from(m);
     }
 
+    /** What Add Tenant needs from a join request it is approving. */
+    public record Claim(JoinRequest request, UUID tenantProfileId, String phone) {
+    }
+
+    /**
+     * Add Tenant approving a join request (owner, 30 Nov): lock the request,
+     * check it is for this property and still waiting, and return the
+     * tenant's own profile so the tenancy goes on their account (no second
+     * profile). Two owners approving at once: the second waits on the lock and
+     * then finds it already accepted.
+     */
+    @Transactional
+    public Claim claimForOnboarding(UUID joinRequestId, UUID propertyId) {
+        JoinRequest jr = joinRepository.findByIdForUpdate(joinRequestId)
+                .orElseThrow(() -> com.renterp.common.exception.ApiException.notFound(
+                        "JOIN_REQUEST_NOT_FOUND", "This join request no longer exists."));
+        if (!jr.getPropertyId().equals(propertyId)) {
+            throw com.renterp.common.exception.ApiException.badRequest("JOIN_REQUEST_OTHER_PROPERTY",
+                    "This join request is for a different property.");
+        }
+        if (expireIfStale(jr) != JoinRequestStatus.PENDING) {
+            throw com.renterp.common.exception.ApiException.conflict("JOIN_REQUEST_CLOSED",
+                    "This request is already " + jr.getStatus().name().toLowerCase() + ".");
+        }
+        TenantProfile tenant = profileRepository.findById(jr.getTenantProfileId())
+                .orElseThrow(() -> new ResourceNotFoundException("TenantProfile", "id", jr.getTenantProfileId()));
+        return new Claim(jr, tenant.getId(), tenant.getPhone());
+    }
+
+    /** Add Tenant saved the tenancy: the request is accepted and the tenant told. */
+    @Transactional
+    public void completeAccepted(JoinRequest jr, UUID membershipId, String startedAtBs) {
+        jr.setStatus(JoinRequestStatus.ACCEPTED);
+        jr.setRespondedAt(Instant.now());
+        joinRepository.saveAndFlush(jr);
+        log.info("Join request accepted via Add Tenant — id: {}, membership: {}", jr.getId(), membershipId);
+        notifier.toProfile(jr.getTenantProfileId(), jr.getPropertyId(), Notification.Type.JOIN_ACCEPTED,
+                propertyName(jr.getPropertyId()) + " · from " + startedAtBs, "MEMBERSHIP", membershipId);
+    }
+
     @Transactional
     public JoinRequestResponse reject(UUID id, JoinRequestDecisionRequest req) {
         JoinRequest jr = require(id);

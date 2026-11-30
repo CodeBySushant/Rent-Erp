@@ -118,6 +118,13 @@ public class AddTenantRequest {
 
     private PaymentModelOverride paymentModelOverride;
 
+    /**
+     * Optional: the join request this Add Tenant approves (owner, 30 Nov). The
+     * tenancy then goes on the requesting tenant's own profile, and the request
+     * is marked accepted in the same transaction.
+     */
+    private UUID joinRequestId;
+
     /** {@link #roomIds} when sent, else the single {@link #roomId}, else empty. */
     public List<UUID> chosenRoomIds() {
         if (roomIds != null && !roomIds.isEmpty()) {

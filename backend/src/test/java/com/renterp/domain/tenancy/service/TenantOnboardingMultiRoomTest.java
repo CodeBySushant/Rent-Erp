@@ -70,7 +70,7 @@ class TenantOnboardingMultiRoomTest {
         service = new TenantOnboardingService(properties, rooms, floors, assignments, memberships,
                 profiles, membershipService, mock(TenantDepositService.class),
                 mock(TenantAdvanceRentService.class), mock(TenantOpeningBalanceService.class), users,
-                mock(TenantProfileLinker.class));
+                mock(TenantProfileLinker.class), mock(JoinRequestService.class));
 
         Property property = new Property();
         property.setId(propertyId);
