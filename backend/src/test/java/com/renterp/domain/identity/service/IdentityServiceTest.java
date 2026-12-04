@@ -103,6 +103,26 @@ class IdentityServiceTest {
     }
 
     @Test
+    void anOwnerOnTheTenantSideSeesTheTenantCheck() {
+        // One account can be an owner and a tenant (owner, 4 Dec): the app's side decides.
+        assertEquals("TENANT", service.mine("TENANT").kind());
+        assertEquals("OWNER", service.mine("OWNER").kind());
+        assertEquals("OWNER", service.mine(null).kind());
+    }
+
+    @Test
+    void aTenantAccountOnTheOwnerSideSeesTheOwnerCheck() {
+        when(guard.requireUser()).thenReturn(new AuthUser(me, UUID.randomUUID(), UserRole.TENANT));
+        assertEquals("OWNER", service.mine("owner").kind());
+        assertEquals("TENANT", service.mine(null).kind());
+    }
+
+    @Test
+    void anUnknownSideIsRefused() {
+        assertThrows(ApiException.class, () -> service.mine("LANDLORD"));
+    }
+
+    @Test
     void maskKeepsOnlyTheLastCharacters() {
         assertEquals("*******789", IdentityResponse.mask("1234567789".substring(0, 10)).replace("*", "*"));
         assertNull(IdentityResponse.mask("  "));

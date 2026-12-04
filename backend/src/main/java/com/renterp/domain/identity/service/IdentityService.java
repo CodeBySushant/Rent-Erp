@@ -80,8 +80,18 @@ public class IdentityService {
 
     @Transactional(readOnly = true)
     public IdentityResponse mine() {
+        return mine(null);
+    }
+
+    /**
+     * One account can be an owner of its own property and a tenant in someone
+     * else's (owner, 4 Dec), so the app says which side it is on: {@code side}
+     * TENANT or OWNER. Without it the account's sign-up role decides, as before.
+     */
+    @Transactional(readOnly = true)
+    public IdentityResponse mine(String side) {
         AuthUser user = guard.requireUser();
-        if (user.role() == UserRole.TENANT) {
+        if (asTenant(user, side)) {
             return profiles.findByUserId(user.userId())
                     .flatMap(p -> kycRepository.findByTenantProfileId(p.getId()))
                     .map(k -> new IdentityResponse(true, "TENANT", k.getStatus().name(), k.getIdType().name(),
@@ -96,7 +106,14 @@ public class IdentityService {
 
     @Transactional
     public IdentityResponse submit(SubmitIdentityRequest req) {
+        return submit(req, null);
+    }
+
+    /** Submit the ID for the side the app is on (see {@link #mine(String)}). */
+    @Transactional
+    public IdentityResponse submit(SubmitIdentityRequest req, String side) {
         AuthUser user = guard.requireUser();
+        boolean tenant = asTenant(user, side);
         requireOwnFile(user, req.idFrontFileId(), FilePurpose.KYC_ID_FRONT);
         requireOwnFile(user, req.selfieFileId(), FilePurpose.KYC_SELFIE);
         if (req.idBackFileId() != null) {
@@ -104,10 +121,10 @@ public class IdentityService {
         }
         String idNumber = req.idNumber().trim();
 
-        if (user.role() == UserRole.TENANT) {
+        if (tenant) {
             submitTenant(user, req, idNumber);
             log.info("Tenant identity submitted — user: {}", user.userId());
-            return mine();
+            return mine("TENANT");
         }
 
         OwnerIdentity row = owners.findById(user.userId()).orElseGet(
@@ -172,6 +189,18 @@ public class IdentityService {
                     k.getSelfieFileId(), k.getStatus().name(), k.getSubmittedAt(), k.getVerifiedAt(),
                     k.getVerifiedBy(), k.getRejectionReason(), k.getFlagReason());
         }).toList();
+    }
+
+    /** TENANT or OWNER from the app; missing = the account's sign-up role. */
+    static boolean asTenant(AuthUser user, String side) {
+        if (side == null || side.isBlank()) {
+            return user.role() == UserRole.TENANT;
+        }
+        return switch (side.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "TENANT" -> true;
+            case "OWNER" -> false;
+            default -> throw ApiException.badRequest("INVALID_SIDE", "side must be TENANT or OWNER.");
+        };
     }
 
     private void submitTenant(AuthUser user, SubmitIdentityRequest req, String idNumber) {
