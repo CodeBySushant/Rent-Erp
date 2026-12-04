@@ -26,14 +26,15 @@ public class NotificationController {
     // M13: same paged shape as every other list (PagedResponse), not a raw Page.
     @GetMapping("/notifications")
     public ResponseEntity<ApiResponse<com.renterp.common.response.PagedResponse<NotificationResponse>>> list(
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "30") int size) {
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "30") int size,
+            @RequestParam(required = false) String side) {
         return ResponseEntity.ok(ApiResponse.success("Notifications fetched",
-                com.renterp.common.response.PagedResponse.from(service.mine(page, size))));
+                com.renterp.common.response.PagedResponse.from(service.mine(page, size, side))));
     }
 
     @GetMapping("/notifications/unread-count")
-    public ResponseEntity<ApiResponse<Map<String, Long>>> unread() {
-        return ResponseEntity.ok(ApiResponse.success("Unread count", Map.of("count", service.unreadCount())));
+    public ResponseEntity<ApiResponse<Map<String, Long>>> unread(@RequestParam(required = false) String side) {
+        return ResponseEntity.ok(ApiResponse.success("Unread count", Map.of("count", service.unreadCount(side))));
     }
 
     @PostMapping("/notifications/{id}/read")
@@ -42,8 +43,8 @@ public class NotificationController {
     }
 
     @PostMapping("/notifications/read-all")
-    public ResponseEntity<ApiResponse<Map<String, Integer>>> readAll() {
-        return ResponseEntity.ok(ApiResponse.success("All marked read", Map.of("marked", service.markAllRead())));
+    public ResponseEntity<ApiResponse<Map<String, Integer>>> readAll(@RequestParam(required = false) String side) {
+        return ResponseEntity.ok(ApiResponse.success("All marked read", Map.of("marked", service.markAllRead(side))));
     }
 
     @PostMapping("/devices")

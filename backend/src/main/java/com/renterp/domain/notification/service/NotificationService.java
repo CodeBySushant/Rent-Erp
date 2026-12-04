@@ -73,7 +73,7 @@ public class NotificationService {
                 .setParameter("pid", propertyId)
                 .getResultList();
         for (UUID u : staff) {
-            save(u, type, body, propertyId, entityType, entityId);
+            save(u, type, body, propertyId, entityType, entityId, Notification.Audience.OWNER);
         }
     }
 
@@ -90,16 +90,17 @@ public class NotificationService {
         profiles.findById(tenantProfileId)
                 .map(p -> p.getUserId())
                 .filter(Objects::nonNull)
-                .ifPresent(u -> save(u, type, body, propertyId, entityType, entityId));
+                .ifPresent(u -> save(u, type, body, propertyId, entityType, entityId, Notification.Audience.TENANT));
     }
 
     /** One account directly (not through a property), e.g. a support reply. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void toUser(UUID userId, Type type, String body, String entityType, UUID entityId) {
-        save(userId, type, body, null, entityType, entityId);
+        save(userId, type, body, null, entityType, entityId, null);
     }
 
-    private void save(UUID userId, Type type, String body, UUID propertyId, String entityType, UUID entityId) {
+    private void save(UUID userId, Type type, String body, UUID propertyId, String entityType, UUID entityId,
+                      Notification.Audience audience) {
         UUID actor = guard.current().map(AuthUser::userId).orElse(null);
         if (userId.equals(actor)) {
             return;
@@ -117,6 +118,7 @@ public class NotificationService {
                 .propertyId(propertyId)
                 .entityType(entityType)
                 .entityId(entityId)
+                .audience(audience)
                 .build());
         // V31: the bell always gets it; the phone only if the user wants this kind.
         if (preferences.pushAllowed(userId, type)) {
@@ -189,14 +191,31 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public Page<NotificationResponse> mine(int page, int size) {
+        return mine(page, size, null);
+    }
+
+    /** V36: {@code side} OWNER or TENANT shows that side's and the account-wide ones; null shows all. */
+    @Transactional(readOnly = true)
+    public Page<NotificationResponse> mine(int page, int size, String side) {
         AuthUser me = guard.requireUser();
-        return notifications.findByUserIdOrderByCreatedAtDesc(me.userId(),
-                PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100))).map(NotificationResponse::from);
+        Notification.Audience a = Notification.Audience.parse(side);
+        PageRequest pr = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100));
+        Page<Notification> found = a == null
+                ? notifications.findByUserIdOrderByCreatedAtDesc(me.userId(), pr)
+                : notifications.findForSide(me.userId(), a, pr);
+        return found.map(NotificationResponse::from);
     }
 
     @Transactional(readOnly = true)
     public long unreadCount() {
-        return notifications.countByUserIdAndReadAtIsNull(guard.requireUser().userId());
+        return unreadCount(null);
+    }
+
+    @Transactional(readOnly = true)
+    public long unreadCount(String side) {
+        UUID me = guard.requireUser().userId();
+        Notification.Audience a = Notification.Audience.parse(side);
+        return a == null ? notifications.countByUserIdAndReadAtIsNull(me) : notifications.countUnreadForSide(me, a);
     }
 
     @Transactional
@@ -214,7 +233,15 @@ public class NotificationService {
 
     @Transactional
     public int markAllRead() {
-        return notifications.markAllRead(guard.requireUser().userId(), Instant.now());
+        return markAllRead(null);
+    }
+
+    @Transactional
+    public int markAllRead(String side) {
+        UUID me = guard.requireUser().userId();
+        Notification.Audience a = Notification.Audience.parse(side);
+        return a == null ? notifications.markAllRead(me, Instant.now())
+                : notifications.markAllReadForSide(me, a, Instant.now());
     }
 
     /** Registers this device's push token for the signed-in user (moves it if another user had it). */

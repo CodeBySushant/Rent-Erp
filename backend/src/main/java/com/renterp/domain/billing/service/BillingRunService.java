@@ -254,6 +254,7 @@ public class BillingRunService {
         ElectricityBillingMode elecMode = property.getElectricityBillingMode();
         Map<UUID, BigDecimal> elecByMember = new HashMap<>();
         Map<UUID, String> elecNote = new HashMap<>();
+        Map<UUID, List<ElectricityEngine.ElecPart>> elecParts = new HashMap<>();
         if (elecMode == ElectricityBillingMode.MAIN_METER_ONLY) {
             // M2: the total typed by the owner (the NEA bill) when given; otherwise
             // it comes from the main meter's confirmed readings for the period.
@@ -272,6 +273,7 @@ public class BillingRunService {
                     property, req, roomToMembership, method, memberInfos(billable), daysInPeriod);
             elecByMember.putAll(r.amountByMembership());
             elecNote.putAll(r.noteByMembership());
+            elecParts.putAll(r.partsByMembership());
             if (r.nea() != null) applyNea(run, r.nea());
         }
         // FIXED_PER_TENANT / INCLUDED_IN_RENT handled per-bill below.
@@ -358,7 +360,13 @@ public class BillingRunService {
                     case FIXED_PER_TENANT -> prorated ? "prorated " + ctx.daysOccupied() + "/" + daysInPeriod : null;
                     default -> null;
                 };
-                items.add(new BillLineItem("Electricity", "ELECTRICITY", null, null, elecAmt, note));
+                List<BillLineItem> perMeter = elecMode == ElectricityBillingMode.SUB_METERED
+                        ? perMeterLines(elecParts.get(mid), elecAmt) : List.of();
+                if (perMeter.isEmpty()) {
+                    items.add(new BillLineItem("Electricity", "ELECTRICITY", null, null, elecAmt, note));
+                } else {
+                    items.addAll(perMeter);
+                }
             }
 
             // Water.
@@ -954,5 +962,28 @@ public class BillingRunService {
     private BillingRun requireRun(UUID id) {
         return billingRunRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("BillingRun", "id", id));
+    }
+
+    /**
+     * Sub-metered electricity as one bill line per meter ("Electricity - Room 1
+     * meter": units x rate), so a tenant on several meters sees where the units came
+     * from. Empty (one "Electricity" line is used instead) when there are no parts or
+     * they do not add up to the amount billed.
+     */
+    static List<BillLineItem> perMeterLines(List<ElectricityEngine.ElecPart> parts, BigDecimal total) {
+        if (parts == null || parts.isEmpty()) {
+            return List.of();
+        }
+        BigDecimal sum = BigDecimal.ZERO;
+        for (ElectricityEngine.ElecPart p : parts) sum = sum.add(p.amount());
+        if (sum.compareTo(total) != 0) {
+            return List.of();
+        }
+        List<BillLineItem> lines = new ArrayList<>(parts.size());
+        for (ElectricityEngine.ElecPart p : parts) {
+            lines.add(new BillLineItem("Electricity - " + p.label(), "ELECTRICITY",
+                    p.units(), p.units() == null ? null : p.rate(), p.amount(), p.note()));
+        }
+        return lines;
     }
 }
