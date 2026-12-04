@@ -26,10 +26,14 @@ public class TenantDepositService {
     private final TenantDepositRepository depositRepository;
     private final TenantPropertyMembershipRepository membershipRepository;
 
+    private final com.renterp.domain.tenantfinance.repository.TenantDepositEntryRepository entryRepository;
+
     public TenantDepositService(TenantDepositRepository depositRepository,
-                                 TenantPropertyMembershipRepository membershipRepository) {
+                                 TenantPropertyMembershipRepository membershipRepository,
+                                 com.renterp.domain.tenantfinance.repository.TenantDepositEntryRepository entryRepository) {
         this.depositRepository = depositRepository;
         this.membershipRepository = membershipRepository;
+        this.entryRepository = entryRepository;
     }
 
     @Transactional
@@ -53,7 +57,18 @@ public class TenantDepositService {
                 .notes(req.getNotes())
                 .build();
         log.info("Deposit created — membership: {}, amount: {}", membershipId, req.getAmount());
-        return DepositResponse.from(depositRepository.saveAndFlush(d));
+        DepositResponse saved = DepositResponse.from(depositRepository.saveAndFlush(d));
+        // V37: the first line of the deposit history.
+        if (req.getAmount() != null && req.getAmount().signum() > 0) {
+            entryRepository.save(com.renterp.domain.tenantfinance.entity.TenantDepositEntry.builder()
+                    .membershipId(membershipId)
+                    .kind(com.renterp.domain.tenantfinance.entity.TenantDepositEntry.Kind.RECEIVED)
+                    .amount(req.getAmount())
+                    .dateBs(req.getReceivedAtBs())
+                    .note(req.getNotes())
+                    .build());
+        }
+        return saved;
     }
 
     @Transactional(readOnly = true)

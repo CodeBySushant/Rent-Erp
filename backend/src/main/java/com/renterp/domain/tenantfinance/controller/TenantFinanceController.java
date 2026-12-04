@@ -24,6 +24,7 @@ public class TenantFinanceController {
     private final TenantOpeningBalanceService openingBalanceService;
     private final RentIncrementService rentIncrementService;
     private final AdvanceLedgerService advanceLedgerService;
+    private final com.renterp.domain.tenantfinance.service.DepositLedgerService depositLedgerService;
 
     private final ResourceAccess access;
 
@@ -32,8 +33,10 @@ public class TenantFinanceController {
                                     TenantAdvanceRentService advanceService,
                                     TenantOpeningBalanceService openingBalanceService,
                                     RentIncrementService rentIncrementService,
-                                    AdvanceLedgerService advanceLedgerService) {
+                                    AdvanceLedgerService advanceLedgerService,
+                                    com.renterp.domain.tenantfinance.service.DepositLedgerService depositLedgerService) {
         this.access = access;
+        this.depositLedgerService = depositLedgerService;
         this.depositService = depositService;
         this.advanceService = advanceService;
         this.openingBalanceService = openingBalanceService;
@@ -64,6 +67,36 @@ public class TenantFinanceController {
                                                                        @Valid @RequestBody UpdateDepositRequest req) {
         access.membership(mid, ResourceAccess.Level.WRITE);
         return ResponseEntity.ok(ApiResponse.success("Deposit updated", depositService.update(mid, req)));
+    }
+
+    // ── Deposit screen (V37): history, money received later, corrections ──
+
+    @GetMapping("/api/v1/memberships/{mid}/deposit-ledger")
+    public ResponseEntity<ApiResponse<com.renterp.domain.tenantfinance.dto.DepositLedgerResponse>> depositLedger(
+            @PathVariable UUID mid) {
+        access.membership(mid, ResourceAccess.Level.READ);
+        return ResponseEntity.ok(ApiResponse.success("Deposit fetched", depositLedgerService.ledger(mid)));
+    }
+
+    @PostMapping("/api/v1/memberships/{mid}/deposit-payments")
+    public ResponseEntity<ApiResponse<com.renterp.domain.tenantfinance.dto.DepositLedgerResponse>> depositPayment(
+            @PathVariable UUID mid, @Valid @RequestBody com.renterp.domain.tenantfinance.dto.DepositChangeRequest req) {
+        access.membership(mid, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Deposit received", depositLedgerService.addPayment(mid, req)));
+    }
+
+    @PostMapping("/api/v1/memberships/{mid}/deposit-correction")
+    public ResponseEntity<ApiResponse<com.renterp.domain.tenantfinance.dto.DepositLedgerResponse>> depositCorrection(
+            @PathVariable UUID mid, @Valid @RequestBody com.renterp.domain.tenantfinance.dto.DepositChangeRequest req) {
+        access.membership(mid, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Deposit corrected", depositLedgerService.correct(mid, req)));
+    }
+
+    @PutMapping("/api/v1/memberships/{mid}/deposit-agreed")
+    public ResponseEntity<ApiResponse<com.renterp.domain.tenantfinance.dto.DepositLedgerResponse>> depositAgreed(
+            @PathVariable UUID mid, @Valid @RequestBody com.renterp.domain.tenantfinance.dto.DepositChangeRequest req) {
+        access.membership(mid, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Agreed deposit saved", depositLedgerService.setAgreed(mid, req)));
     }
 
     // ── Advance rent — multiple per membership ────────────────
