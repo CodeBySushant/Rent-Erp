@@ -22,4 +22,21 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     @Modifying
     @Query("update Notification n set n.readAt = :now where n.userId = :userId and n.readAt is null")
     int markAllRead(@Param("userId") UUID userId, @Param("now") Instant now);
+
+    // V36: one side of the app - its own notifications and the account-wide ones.
+
+    @Query("select n from Notification n where n.userId = :userId and (n.audience = :side or n.audience is null)"
+            + " order by n.createdAt desc")
+    Page<Notification> findForSide(@Param("userId") UUID userId, @Param("side") Notification.Audience side,
+                                   Pageable pageable);
+
+    @Query("select count(n) from Notification n where n.userId = :userId and n.readAt is null"
+            + " and (n.audience = :side or n.audience is null)")
+    long countUnreadForSide(@Param("userId") UUID userId, @Param("side") Notification.Audience side);
+
+    @Modifying
+    @Query("update Notification n set n.readAt = :now where n.userId = :userId and n.readAt is null"
+            + " and (n.audience = :side or n.audience is null)")
+    int markAllReadForSide(@Param("userId") UUID userId, @Param("side") Notification.Audience side,
+                           @Param("now") Instant now);
 }

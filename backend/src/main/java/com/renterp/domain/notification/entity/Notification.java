@@ -48,6 +48,29 @@ public class Notification extends BaseAuditEntity {
     @Column(name = "read_at")
     private Instant readAt;
 
+    /** V36: which side of the app shows it; null = both (about the account). */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10, updatable = false)
+    private Audience audience;
+
+    /** The side of the app a notification belongs to (V36). */
+    public enum Audience {
+        OWNER, TENANT;
+
+        /** OWNER / TENANT (any case), else null = no filter. */
+        public static Audience parse(String side) {
+            if (side == null || side.isBlank()) {
+                return null;
+            }
+            return switch (side.trim().toUpperCase(java.util.Locale.ROOT)) {
+                case "OWNER" -> OWNER;
+                case "TENANT" -> TENANT;
+                default -> throw com.renterp.common.exception.ApiException.badRequest(
+                        "INVALID_SIDE", "side must be OWNER or TENANT.");
+            };
+        }
+    }
+
     /** What happened. The app shows a translated title per type. */
     public enum Type {
         BILL_ISSUED("Your bill is ready"),

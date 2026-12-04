@@ -92,7 +92,21 @@ public class ElectricityEngine {
     public record SubMeteredResult(Map<UUID, BigDecimal> amountByMembership,
                                    Map<UUID, String> noteByMembership,
                                    NeaSnapshot nea,
-                                   OverageOutcome overage) {}
+                                   OverageOutcome overage,
+                                   Map<UUID, List<ElecPart>> partsByMembership) {
+
+        public SubMeteredResult(Map<UUID, BigDecimal> amountByMembership, Map<UUID, String> noteByMembership,
+                                NeaSnapshot nea, OverageOutcome overage) {
+            this(amountByMembership, noteByMembership, nea, overage, Map.of());
+        }
+    }
+
+    /**
+     * One meter's share of a tenant's electricity, shown as its own bill line.
+     * {@code units} is null when the meter is shared (the share is not a unit count).
+     * The parts of a tenant always add up to their electricity amount.
+     */
+    public record ElecPart(String label, BigDecimal units, BigDecimal rate, BigDecimal amount, String note) {}
 
     /**
      * @param roomToMembership roomId → billable membershipId (vacant/absent rooms omitted)
@@ -140,6 +154,7 @@ public class ElectricityEngine {
         // Per sub-meter: units → amount → attribute to covered membership(s).
         Map<UUID, BigDecimal> amountByMembership = new HashMap<>();
         Map<UUID, String> noteByMembership = new HashMap<>();
+        Map<UUID, List<ElecPart>> parts = new HashMap<>();
         BigDecimal subUnitsTotal = BigDecimal.ZERO;
 
         for (Meter sub : subs) {
@@ -170,16 +185,22 @@ public class ElectricityEngine {
                 roomsPerMember.merge(roomToMembership.get(roomId), 1, Integer::sum);
             }
             List<Map.Entry<UUID, Integer>> payers = new ArrayList<>(roomsPerMember.entrySet());
+            String pending = hasReading ? null : "reading pending";
             if (payers.size() == 1) {
                 UUID mid = payers.get(0).getKey();
                 MemberInfo mi = memberById.get(mid);
+                BigDecimal own = units;
+                String joinNote = null;
                 if (mi != null && mi.startDay() > 0) {
                     // M1: the tenant moved in during this period - bill only their own use.
                     JoinUnits ju = unitsSinceMoveIn(sub.getId(), fromBs, toBs, mi, daysInPeriod, units);
                     amount = round(ju.units().multiply(rate), method);
                     addNote(noteByMembership, mid, ju.note());
+                    own = ju.units();
+                    joinNote = ju.note();
                 }
                 addAmount(amountByMembership, mid, amount);
+                addPart(parts, mid, new ElecPart(sub.getLabel(), own, rate, amount, joinNotes(joinNote, pending)));
             } else {
                 // Several tenancies on one meter: by covered rooms x days present (M1).
                 List<BigDecimal> weights = payers.stream()
@@ -192,6 +213,9 @@ public class ElectricityEngine {
                         property.getRoundingRemainderTo());
                 for (int i = 0; i < payers.size(); i++) {
                     addAmount(amountByMembership, payers.get(i).getKey(), sr.shares().get(i));
+                    addPart(parts, payers.get(i).getKey(), new ElecPart(sub.getLabel(), null, rate, sr.shares().get(i),
+                            joinNotes("shared: " + units.stripTrailingZeros().toPlainString() + " units, "
+                                    + payers.size() + " tenants", pending)));
                 }
             }
             if (!hasReading) {
@@ -232,6 +256,8 @@ public class ElectricityEngine {
                 UUID mid = scope.get(i).membershipId();
                 addAmount(amountByMembership, mid, sr.shares().get(i));
                 noteByMembership.merge(mid, "incl. shared meter " + infra.getLabel(), (a, b) -> a + "; " + b);
+                addPart(parts, mid, new ElecPart(infra.getLabel(), null, rate, sr.shares().get(i),
+                        "shared: " + units.stripTrailingZeros().toPlainString() + " units"));
             }
         }
 
@@ -267,11 +293,23 @@ public class ElectricityEngine {
                     addAmount(amountByMembership, owing.get(i), sr.shares().get(i));
                     noteByMembership.merge(owing.get(i), "incl. common-area units",
                             (a, b) -> a + "; " + b);
+                    addPart(parts, owing.get(i), new ElecPart("Common area", null, rate, sr.shares().get(i),
+                            "shared: " + commonUnits.stripTrailingZeros().toPlainString() + " units"));
                 }
             }
         }
 
-        return new SubMeteredResult(amountByMembership, noteByMembership, nea, overage);
+        return new SubMeteredResult(amountByMembership, noteByMembership, nea, overage, parts);
+    }
+
+    private static void addPart(Map<UUID, List<ElecPart>> parts, UUID membershipId, ElecPart part) {
+        parts.computeIfAbsent(membershipId, k -> new ArrayList<>()).add(part);
+    }
+
+    private static String joinNotes(String a, String b) {
+        if (a == null || a.isBlank()) return b;
+        if (b == null || b.isBlank()) return a;
+        return a + "; " + b;
     }
 
     // ── M1: tenant moved in during the period ──────────────────────────────────
