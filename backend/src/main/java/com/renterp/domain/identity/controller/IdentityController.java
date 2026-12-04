@@ -26,13 +26,14 @@ public class IdentityController {
     }
 
     @GetMapping("/api/v1/me/identity")
-    public ResponseEntity<ApiResponse<IdentityResponse>> mine() {
-        return ResponseEntity.ok(ApiResponse.success("Identity fetched", service.mine()));
+    public ResponseEntity<ApiResponse<IdentityResponse>> mine(@RequestParam(required = false) String side) {
+        return ResponseEntity.ok(ApiResponse.success("Identity fetched", service.mine(side)));
     }
 
     @PutMapping("/api/v1/me/identity")
-    public ResponseEntity<ApiResponse<IdentityResponse>> submit(@Valid @RequestBody SubmitIdentityRequest req) {
-        return ResponseEntity.ok(ApiResponse.success("Identity saved", service.submit(req)));
+    public ResponseEntity<ApiResponse<IdentityResponse>> submit(@Valid @RequestBody SubmitIdentityRequest req,
+                                                                @RequestParam(required = false) String side) {
+        return ResponseEntity.ok(ApiResponse.success("Identity saved", service.submit(req, side)));
     }
 
     /**
