@@ -62,7 +62,8 @@ public class CreateBillingRunRequest implements Serializable {
     @DecimalMin("0.0")
     private BigDecimal electricityFixedAmount;
 
-    // FIXED_PER_TENANT water: flat per-tenant amount (prorated by occupancy).
+    // FIXED_PER_TENANT water: optional since batch 27. Only used when the property has
+    // no saved "Water Charge"; otherwise that charge is the water amount.
     @DecimalMin("0.0")
     private BigDecimal waterFixedAmount;
 
