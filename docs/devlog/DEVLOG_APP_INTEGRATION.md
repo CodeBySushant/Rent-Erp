@@ -192,3 +192,76 @@ Owner Property Access → Join Requests: accept with a start date, then give the
 ### [2026-10-28] Pre-deployment hardening (V25)
 
 Backend audit fixes before deployment. Behaviour changes the app relies on: tenants never see draft bills; an owner-added tenant's profile is linked at sign-up / login (no second profile); tenant meter readings need a photo; notifications arrive in the user's language and as `PagedResponse`; KYC decisions are admin-only; `/memberships/{id}/terminate` and `DELETE /users/{id}` are admin-only. Detail, API table and new error codes: [DEVLOG_HARDENING.md](DEVLOG_HARDENING.md).
+
+## Testing on the server (Nov–Dec 2026)
+
+The app was used against the server (AWS EC2, branch `temp/signup-no-otp`) with
+a seeded test property to bill a full month. Each item below came from that.
+
+### [2026-11-30] V32–V35: tenancy money and charges per tenant
+
+Total members per tenancy (V32); agreed deposit and advance kept with the
+tenancy (V33); advance rent kept as security for the last month and applied on
+the final bill of an approved move-out, the rest refunded at settlement (V34);
+the owner can turn a charge off for one tenant, and a SHARED charge is split
+only between the tenants it applies to (V35).
+
+### [2026-12] V36: notifications by side
+
+**Problem:** someone who is both an owner and a tenant saw one mixed inbox.
+**Fix:** `notifications.audience` (OWNER for property staff, TENANT for tenants,
+NULL for account notifications); backfill by property access. `?side=OWNER|TENANT`
+on the inbox, unread count and read-all (`INVALID_SIDE` otherwise).
+`NotificationResponse.audience`. Tests: `NotificationAudienceTest`.
+
+### [2026-12] Per-meter electricity lines
+
+`ElectricityEngine` returns each tenant's parts (meter, units, rate, amount,
+note); `BillingRunService.perMeterLines` writes "Electricity - <meter>" lines,
+falling back to one line if the parts do not add up. Tests: `PerMeterLinesTest`.
+
+### [2026-12] V37: deposit history
+
+**Problem:** the deposit was one number; collecting the rest later or fixing a
+typo lost the history. **Fix:** `tenant_deposit_entries` (RECEIVED, CORRECTION,
+AGREED), backfilled; `DepositLedgerService` with ledger, payment (never above
+the agreed amount), correction (reason required) and agreed amount; editable
+only while the tenancy is not terminated and the deposit is HELD. Tests:
+`DepositLedgerServiceTest`.
+
+### [2026-12-05] Water billed once
+
+**Problem:** setup saves a fixed water amount as the charge "Water Charge", and
+Create Bill also required `waterFixedAmount`, so every tenant paid water twice.
+**Fix:** `BillingRunService.isWaterCharge` (name "Water Charge" or "Water"); that
+charge is billed as a WATER line and counted in `waterAmount`; `waterFixedAmount`
+is optional and used only when the property has no such charge. Tests:
+`WaterChargeTest`.
+
+### [2026-12-05] V38: meter readings before the bill date
+
+**Problems:** (1) units were taken from readings dated inside the calendar month
+`(periodStart, periodEnd]`, so a reading dated on the 1st (billing day 1) was in
+neither month and never billed; (2) tenants could submit any day, while the
+agreed flow is to read the meter in the 5 days before the bill date.
+**Fix:**
+* `BsCalendar.readingCloseFor / readingOpenAfterFor / readingWindowOf`: the
+  reading period of a month ends on its bill date, the billing day of the next
+  month; every day is in exactly one period.
+* `BillingRunService.electricityWindow`: from = the previous live run's
+  `electricity_to_bs` (else the bill date before the period), to = the bill date
+  or the generation date if earlier; stored on the run (V38) and passed to
+  `ElectricityEngine.computeSubMetered / mainMeterTotal`. Coverage is still taken
+  as of the period end.
+* `ReadingDueService`: "this period's" reading is one dated in the current
+  reading period; tenants may submit from 5 days before the bill date
+  (`READING_WINDOW_CLOSED`); the response carries the window dates.
+* `MeterReadingService`: one BILLING_RUN reading per reading period (was per
+  calendar month).
+* `ReadingReminderJob`: `READING_DUE` notifications at 9:30 AM (Asia/Kathmandu)
+  when the window opens, and on the bill date to tenants still missing a reading.
+Tests: `ReadingWindowTest`, `ReadingWindowGateTest`.
+
+Older runs have no cut-off; the next run then starts at its period's default,
+so nothing already billed is billed again.
+

@@ -3,8 +3,9 @@
 > Draft, kept current while the branch is open. Paste into the pull request
 > when the work is complete.
 >
-> **Status (2026-10-02):** feature work complete; all live scripts pass.
-> Remaining before opening the PR: see *Before merging* below.
+> **Status (2026-12-05):** running on the test server (`temp/signup-no-otp`,
+> V38); a full billing month is being tested from the app. 221 unit tests
+> pass. Remaining before opening the PR: see *Before merging* below.
 
 ## Summary
 
@@ -38,6 +39,11 @@ app's screens need, and fixes found while integrating. Existing behaviour on
 | Notifications | in-app inbox; created with bills, payments, readings, requests, joins, move-out; device tokens for push later | V23 | `notifications_test.ps1` |
 | Hardening (2026-10-28) | Audit fixes C2 C6 C7 C8 C10, H1–H6 H11–H17, M1 M2 M4–M8 M10–M18 M20 M21, L2–L4 — see `docs/devlog/DEVLOG_HARDENING.md` (API changes in its section 3) | V24–V25 | new unit tests; live scripts updated (MyStay, BillingFlow) |
 | Profile photos (2026-10-28) | `PUT/DELETE /me/photo`, `photoUrl` in user, tenant-row and tenant-profile responses, owner read access to tenants' current photos — `docs/devlog/DEVLOG_PROFILE_PHOTO.md` | V26 | `ProfilePhotoServiceTest` |
+| Tenancy money (2026-11-30) | total members, agreed deposit / advance, advance kept for the last month, charges per tenant | V32–V35 | `TenantOnboardingFinanceTest`, `AdvanceLedgerServiceTest`, `TenantChargeServiceTest` |
+| Notifications by side (2026-12) | `audience`, `?side=` on inbox / count / read-all; per-meter electricity lines | V36 | `NotificationAudienceTest`, `PerMeterLinesTest` |
+| Deposit history (2026-12) | `/memberships/{id}/deposit-ledger`, payments, corrections, agreed amount | V37 | `DepositLedgerServiceTest` |
+| Water once (2026-12-05) | saved Water Charge is the fixed water amount; `waterFixedAmount` optional | — | `WaterChargeTest` |
+| Reading window (2026-12-05) | readings billed by bill date with a stored cut-off per run; tenant window 5 days before; reminders | V38 | `ReadingWindowTest`, `ReadingWindowGateTest` |
 
 ## Breaking changes / migration notes
 
@@ -57,16 +63,14 @@ app's screens need, and fixes found while integrating. Existing behaviour on
 
 ## Known limitations
 
-* No final bill is generated for a partial last month at move-out; the owner
-  enters it as "final charges" (or runs that month's billing first).
 * Payments are recorded manually or from tenant proofs; no Khalti / eSewa gateway.
-* OTP codes are only delivered locally (log); email-change codes need an email sender.
+* Codes to email addresses are sent by SMTP (Gmail); SMS codes need a provider.
 * Files are stored on the local disk (`FileStorage` interface, ready for S3).
 * Notifications are in-app only; device tokens are stored for Firebase push later.
 
 ## Before merging
 
-1. App clean-up (remaining sample-only screens) and an end-to-end check on a phone.
+1. Finish the billing-month test on the server, then remove the test data.
 2. Production settings: SMS and email senders, file storage and backups,
    secrets, CORS, Firebase.
 3. Decide: partial-month final bill, billing only some tenants, one-off

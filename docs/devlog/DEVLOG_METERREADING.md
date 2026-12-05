@@ -143,3 +143,13 @@ Full DDL in [`V9__meter_readings.sql`](../../backend/src/main/resources/db/migra
 ## Test coverage
 
 35/35 scenarios green against live PostgreSQL 16 — see [`TEST_RESULTS.md`](../api-tests/MeterReadingController/TEST_RESULTS.md). Covers every §14.1 case landed this pass (M1, M2, M3, M4, M5, M6, M9, M13, M16), both directions of the reading-type gate (deferred and event-only), atomicity of replacement (old goes INACTIVE + coverage carries forward + both readings hard-linked to event), atomicity of coverage events (coverage rows ended and opened together with per-meter anchor readings), correction chain semantics (auto-confirm, no correction-of-correction, PENDING can't be corrected), estimation-hint on empty vs populated vs unknown meter.
+
+---
+
+## [2026-12-05] Reading window (V38)
+
+Readings belong to reading periods that end on the bill date (the billing day
+of the next month), not to calendar months; tenants submit in the 5 days before
+it; one BILLING_RUN reading per period; reminders by `ReadingReminderJob`.
+Full record: [DEVLOG_APP_INTEGRATION.md](DEVLOG_APP_INTEGRATION.md) → "V38: meter
+readings before the bill date".

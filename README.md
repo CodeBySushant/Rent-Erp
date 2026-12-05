@@ -277,7 +277,7 @@ cd backend
 mvn test
 ```
 
-126 tests on `feature/app-integration` and 130 on `temp/signup-no-otp` (2026-11-27; the temp branch adds `AuthServiceRegisterTest`). Among them: `BsCalendarTest` (BS month lengths, parsing, day arithmetic, today in Nepal time), `BillingPass2MathTest`, `JwtServiceTest`, `TokenHasherTest`, `PasswordPolicyTest`, `AccessGuardTest`, `FileTypeSnifferTest`, `LocalFileStorageTest`, `JoinCodeGeneratorTest`, `OtpServiceDeliveryTest`, `OtpServiceFixedCodeTest`, `PasswordResetServiceTest`, `SupportTicketServiceTest`, `RoomServiceDeleteTest` and the application context test (needs PostgreSQL and a working `backend/.env`).
+221 tests on `feature/app-integration` and 225 on `temp/signup-no-otp` (2026-12-05; the temp branch adds `AuthServiceRegisterTest`). Among them: `BsCalendarTest` (BS month lengths, parsing, day arithmetic, today in Nepal time), `BillingPass2MathTest`, `JwtServiceTest`, `TokenHasherTest`, `PasswordPolicyTest`, `AccessGuardTest`, `FileTypeSnifferTest`, `LocalFileStorageTest`, `JoinCodeGeneratorTest`, `OtpServiceDeliveryTest`, `OtpServiceFixedCodeTest`, `PasswordResetServiceTest`, `SupportTicketServiceTest`, `RoomServiceDeleteTest` and the application context test (needs PostgreSQL and a working `backend/.env`).
 
 ### Live API scripts (branch `feature/app-integration`)
 
@@ -488,6 +488,15 @@ SQL statements and bind parameters go to `backend/logs/rent-erp-sql.log` — use
 ---
 
 ## Current state
+
+**Testing on the server (2026-12-05, V32–V38):** while a full billing month was tested from the app on the server, the following were added or fixed. Details per batch: [docs/devlog/DEVLOG_APP_INTEGRATION.md](docs/devlog/DEVLOG_APP_INTEGRATION.md) → "Testing on the server".
+
+* **V32–V35 (2026-11-30):** total members per tenancy; agreed deposit and advance; advance rent kept for the last month and used on the final bill; charges the owner turns off for one tenant (a SHARED charge is split only between the tenants it applies to).
+* **V36 — notifications by side:** `notifications.audience` (OWNER / TENANT, backfilled); `GET /me/notifications`, `/unread-count` and `POST /read-all` take `?side=`. Sub-metered bills show one electricity line per meter (units × rate).
+* **V37 — deposit history:** `tenant_deposit_entries`; `GET /memberships/{id}/deposit-ledger`, `POST …/deposit-payments`, `POST …/deposit-correction` (reason required), `PUT …/deposit-agreed`; never above the agreed amount (`DEPOSIT_MORE_THAN_AGREED`), only while the deposit is held.
+* **Water billed once:** a property's saved "Water Charge" is its fixed water amount (counted as water on the bill); `waterFixedAmount` in Create Bill is only used when there is no such charge.
+* **V38 — meter readings before the bill date:** a bill takes the confirmed readings dated after the previous run's cut-off up to its bill date (the billing day of the next month) or the day it is made, if earlier; each run stores `electricity_from_bs` / `electricity_to_bs`, so no reading is skipped or billed twice. Tenants may submit only in the 5 days before the bill date (`READING_WINDOW_CLOSED` otherwise); one reading per reading period; `ReadingDueResponse` has `windowOpensBs` / `windowClosesBs`. `ReadingReminderJob` (9:30 AM Nepal time) sends `READING_DUE` when the window opens and, to tenants who have not submitted, on the bill date.
+* **Server:** SSH is key-only, fail2ban is on; take a `pg_dump` before every deploy. A seeded "Test House" is on the server for testing; restore `~/renterp-before-test-seed.dump` to remove it before real users.
 
 **Deployment (2026-11):** branch `temp/signup-no-otp` runs on an AWS EC2 server (Mumbai) behind Nginx, as a systemd service with settings in `/etc/rentlo/rentlo.env`, nightly `pg_dump` backups and a 12 AM–6 AM IST automatic stop. Deploy = build the jar on `temp/signup-no-otp`, copy it to `/opt/rentlo/rentlo.jar` (keep `rentlo.jar.previous`), restart, check `/actuator/health`. Every change is made on `feature/app-integration` first and then merged into `temp/signup-no-otp`; never the other way. Auth/OTP files differ between the two branches, so changes there need their own version on each.
 

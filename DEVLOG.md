@@ -638,6 +638,24 @@ Draft → replay → duplicate refusal → send → owed / summary → discard a
 
 ---
 
+## Testing on the server (Nov–Dec 2026)
+
+### [2026-12-05] Reading window and cut-off per run — V38
+
+Readings are billed by bill date: each run bills the confirmed readings after the previous run's cut-off up to its bill date (or the day it is made), stored as `electricity_from_bs` / `electricity_to_bs`. Tenants submit in the 5 days before the bill date; `ReadingReminderJob` sends `READING_DUE`. Full record: [docs/devlog/DEVLOG_APP_INTEGRATION.md](docs/devlog/DEVLOG_APP_INTEGRATION.md) → "V38".
+
+### [2026-12-05] Water billed once
+
+The saved "Water Charge" is the fixed water amount; `waterFixedAmount` is optional. Same file → "Water billed once".
+
+### [2026-12] Deposit history — V37 · Notifications by side — V36
+
+Deposit ledger endpoints; `audience` and `?side=` on notifications; per-meter electricity lines. Same file.
+
+### [2026-11-30] Tenancy money and charges per tenant — V32–V35
+
+Total members, agreed deposit / advance, advance for the last month, charges per tenant. Same file.
+
 ## Hardening (pre-deployment audit)
 
 ### [2026-10-30] No phone OTP (branch `temp/signup-no-otp` only)

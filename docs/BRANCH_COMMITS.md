@@ -27,3 +27,41 @@ Why each change was made: `docs/devlog/DEVLOG_APP_INTEGRATION.md`.
 | 20 | `89e008d` | 2026-10-02 | Sushant Sharma | feat(account): password, phone, email, devices and delete account |
 | 21 | `cf7127a` | 2026-10-02 | Sushant Sharma | feat(notifications): in-app notifications for bills, payments, readings, requests, joins and move-out |
 | 22 | `638cbf2` | 2026-10-02 | Sushant Sharma | docs: bring branch docs up to date |
+| 23 | `33aac82` | 2026-10-02 | Sushant Sharma | docs: update branch commit log |
+| 24 | `de1e5bb` | 2026-10-27 | Sushant Sharma | fix(backend): block room deletion while a tenant or meter is attached |
+| 25 | `3956181` | 2026-10-28 | Sushant Sharma | Identity verification : Upload feature integrated for documents upload |
+| 26 | `1fc6810` | 2026-10-28 | Sushant Sharma | feat(db): V25 hardening migration and optimistic locking |
+| 27 | `39cd111` | 2026-10-28 | Sushant Sharma | feat(common): shared guards, validation, rate limiter and error codes |
+| 28 | `c241baa` | 2026-10-28 | Sushant Sharma | fix(config): env-driven log levels, CORS, actuator and startup |
+| 29 | `d44dd56` | 2026-10-28 | Sushant Sharma | fix(auth): admin-only user delete, rate limits, session cap, account closure |
+| 30 | `5eb526b` | 2026-10-28 | Sushant Sharma | fix(tenancy): one profile per person, guarded termination, developer KYC |
+| 31 | `b907aa5` | 2026-10-28 | Sushant Sharma | fix(property): closed-property guards, re-grantable access, reusable names |
+| 32 | `6639684` | 2026-10-28 | Sushant Sharma | fix(meters): reading chain integrity, coverage rules, incoming tenant units |
+| 33 | `abc2254` | 2026-10-28 | Sushant Sharma | fix(billing): period validation, charge stop dates, penalties, tariff overlap |
+| 34 | `1d5afab` | 2026-10-28 | Sushant Sharma | fix(files): property-scoped uploads, quotas and idempotency scope |
+| 35 | `1dfed38` | 2026-10-28 | Sushant Sharma | feat(notifications): localized text, push hook and device-token cleanup |
+| 36 | `0fbfb71` | 2026-10-28 | Sushant Sharma | docs: update documentation and test scripts |
+| 37 | `15992fc` | 2026-10-28 | Sushant Sharma | feat(profile): store profile photos and show them to owners (V26) |
+| 38 | `e7d2dcc` | 2026-10-28 | Sushant Sharma | feat(profile): save name and location from Edit Profile (V27) |
+| 39 | `e3f30ed` | 2026-10-28 | Sushant Sharma | feat(auth): reset a forgotten password by email or phone code (V28) |
+| 40 | `462d134` | 2026-10-28 | Sushant Sharma | feat(support): store Contact Support tickets with attachments (V29) |
+| 41 | `16b2598` | 2026-10-28 | Sushant Sharma | feat(agreement): attach the signed agreement to a tenancy (V30) |
+| 42 | `2283adb` | 2026-10-28 | Sushant Sharma | feat(notifications): store Notification Setting per account (V31) |
+| 43 | `76e15af` | 2026-11-13 | Alok Kumar Thakur | feat(rooms): return occupied flag on room responses |
+| 44 | `382b371` | 2026-11-13 | Alok Kumar Thakur | feat(join): 24-hour join requests, tenant history, landlord photo |
+| 45 | `4491dc4` | 2026-11-13 | Alok Kumar Thakur | feat(join,identity): one pending join request at a time; verified flag |
+| 46 | `16b46ee` | 2026-11-26 | Sushant Sharma | fix(meter): allow a room on multiple sub-meters |
+| 47 | `5f330e3` | 2026-11-27 | Sushant Sharma | fix(otp): emailed codes are always random |
+| 48 | `909c50f` | 2026-11-27 | Sushant Sharma | fix(billing): keep every meter's pending-reading note; docs: refresh README |
+| 49 | `2ebbd56` | 2026-11-27 | Sushant Sharma | feat(tenancy): add tenant with multiple rooms; total members |
+| 50 | `b5ed165` | 2026-11-28 | Sushant Sharma | feat(tenancy): deposit and advance for every tenant in Add Tenant |
+| 51 | `d9d28be` | 2026-11-28 | Sushant Sharma | feat(meter): manage meters after setup |
+| 52 | `2236de2` | 2026-11-28 | Sushant Sharma | fix(auth): server password rules match the app; fix(charges): re-add removed charges |
+| 53 | `01685f7` | 2026-11-30 | Sushant Sharma | Advance kept for last month's rent; move-out approval |
+| 54 | `d8b8bb6` | 2026-11-30 | Sushant Sharma | Approve join request through Add Tenant |
+| 55 | `baa24d5` | 2026-11-30 | Sushant Sharma | Per-tenant applicable charges |
+| 56 | `f1394f8` | 2026-12-04 | Sushant Sharma | One account can be owner and tenant |
+| 57 | `e36c7b8` | 2026-12-04 | Sushant Sharma | Notifications by side and electricity per meter on bills |
+| 58 | `d75ea11` | 2026-12-04 | Sushant Sharma | Deposit history: payments later, corrections, agreed amount |
+| 59 | `1b82d76` | 2026-12-05 | Sushant Sharma | Bill water once from the saved water charge |
+| 60 | `d076b10` | 2026-12-05 | Sushant Sharma | Meter reading window before the bill date; readings billed by bill date |
