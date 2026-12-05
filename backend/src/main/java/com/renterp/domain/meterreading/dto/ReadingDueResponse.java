@@ -11,11 +11,14 @@ import java.util.UUID;
  *                    owner) or CONFIRMED
  * @param canSubmit   for the tenant view: whether the caller may submit it
  * @param reason      why not, when {@code canSubmit} is false
+ * @param windowOpensBs  batch 30: first day tenants may submit this period's reading
+ * @param windowClosesBs batch 30: the bill date - the last day of this period's readings
  */
 public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, String serialNumber, String meterType,
                                  String meterPurpose, String responsibility, List<String> rooms,
                                  BigDecimal lastValue, String lastDateBs,
                                  String thisMonth, UUID thisMonthReadingId, BigDecimal thisMonthValue,
                                  String thisMonthPhotoUrl, boolean submittedByTenant,
-                                 boolean canSubmit, String reason) {
+                                 boolean canSubmit, String reason,
+                                 String windowOpensBs, String windowClosesBs) {
 }

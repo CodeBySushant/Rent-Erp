@@ -93,6 +93,14 @@ public class BillingRun extends BaseAuditEntity {
     @Column(columnDefinition = "TEXT")
     private String notes;
 
+    // Batch 30: the meter readings this run billed, dated in (from, to]. The next
+    // run starts after `to`, so every reading is billed once and none is skipped.
+    @Column(name = "electricity_from_bs", length = 20)
+    private String electricityFromBs;
+
+    @Column(name = "electricity_to_bs", length = 20)
+    private String electricityToBs;
+
     @Column(name = "confirmed_at")
     private Instant confirmedAt;
 

@@ -298,6 +298,48 @@ public final class BsCalendar {
         return new BsDate(year, month, 1).toString();
     }
 
+    // ── Batch 30: meter reading windows ────────────────────────────────────────
+
+    /** Days before the bill date that tenants may submit their meter reading. */
+    public static final int READING_WINDOW_DAYS = 5;
+
+    /** The billing day (clamped to the month length) of a BS month. */
+    public static String billingDayOf(int year, int month, int billingDay) {
+        while (month < 1) { month += 12; year -= 1; }
+        while (month > 12) { month -= 12; year += 1; }
+        int day = Math.min(Math.max(1, billingDay), daysInMonth(year, month));
+        return new BsDate(year, month, day).toString();
+    }
+
+    /**
+     * The bill date of the period starting {@code periodStartBs}: the billing day of
+     * the month after it (billing day 1, Mangsir → Poush 1). Readings up to and
+     * including it belong to that period's bill.
+     */
+    public static String readingCloseFor(String periodStartBs, int billingDay) {
+        BsDate p = parse(periodStartBs);
+        return billingDayOf(p.year(), p.month() + 1, billingDay);
+    }
+
+    /** The day after which this period's readings start: the previous period's close. */
+    public static String readingOpenAfterFor(String periodStartBs, int billingDay) {
+        BsDate p = parse(periodStartBs);
+        return billingDayOf(p.year(), p.month(), billingDay);
+    }
+
+    /**
+     * The reading period {@code (openAfter, close]} that {@code bs} falls in, as
+     * {openAfter, close}. Every day is in exactly one, so no reading is skipped.
+     */
+    public static String[] readingWindowOf(String bs, int billingDay) {
+        BsDate d = parse(bs);
+        String thisMonth = billingDayOf(d.year(), d.month(), billingDay);
+        if (bs.compareTo(thisMonth) <= 0) {
+            return new String[]{billingDayOf(d.year(), d.month() - 1, billingDay), thisMonth};
+        }
+        return new String[]{thisMonth, billingDayOf(d.year(), d.month() + 1, billingDay)};
+    }
+
     /** Last day of the BS month containing {@code bs}, e.g. 2082-06-17 → 2082-06-30 (or 31/32). */
     public static String monthEnd(String bs) {
         BsDate d = parse(bs);

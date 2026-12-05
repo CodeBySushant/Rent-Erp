@@ -114,10 +114,23 @@ public class ElectricityEngine {
     public SubMeteredResult computeSubMetered(Property property, CreateBillingRunRequest req,
                                               Map<UUID, UUID> roomToMembership, RoundingMethod method,
                                               List<MemberInfo> members, int daysInPeriod) {
+        return computeSubMetered(property, req, roomToMembership, method, members, daysInPeriod,
+                req.getPeriodStartBs(), req.getPeriodEndBs());
+    }
+
+    /**
+     * Batch 30: units come from the confirmed readings dated in {@code (fromBs, toBs]},
+     * the run's reading window (see BillingRunService#electricityWindow), not the
+     * calendar month: a reading taken on the bill date counts for the month just ended.
+     */
+    public SubMeteredResult computeSubMetered(Property property, CreateBillingRunRequest req,
+                                              Map<UUID, UUID> roomToMembership, RoundingMethod method,
+                                              List<MemberInfo> members, int daysInPeriod,
+                                              String fromBs, String toBs) {
         Map<UUID, MemberInfo> memberById = new HashMap<>();
         for (MemberInfo mi : members) memberById.put(mi.membershipId(), mi);
-        String fromBs = req.getPeriodStartBs();
-        String toBs = req.getPeriodEndBs();
+        // Rooms are mapped as of the period end, as before.
+        String asOfBs = req.getPeriodEndBs();
 
         List<Meter> elec = meterRepository.findByPropertyIdAndMeterPurposeAndActiveTrue(
                 property.getId(), Meter.MeterPurpose.ELECTRICITY);
@@ -163,7 +176,7 @@ public class ElectricityEngine {
 
             // Rooms this meter served as of the period end (M9), mapped to billable tenants.
             List<UUID> payerRooms = new ArrayList<>();
-            for (MeterRoomCoverage cov : coverageRepository.findActiveAsOf(sub.getId(), toBs)) {
+            for (MeterRoomCoverage cov : coverageRepository.findActiveAsOf(sub.getId(), asOfBs)) {
                 if (roomToMembership.containsKey(cov.getRoomId())) {
                     payerRooms.add(cov.getRoomId());
                 }
@@ -369,13 +382,19 @@ public class ElectricityEngine {
      * type the total.
      */
     public MainMeterTotal mainMeterTotal(Property property, CreateBillingRunRequest req, RoundingMethod method) {
+        return mainMeterTotal(property, req, method, req.getPeriodStartBs(), req.getPeriodEndBs());
+    }
+
+    /** Batch 30: as above, with the run's reading window {@code (fromBs, toBs]}. */
+    public MainMeterTotal mainMeterTotal(Property property, CreateBillingRunRequest req, RoundingMethod method,
+                                         String fromBs, String toBs) {
         Meter main = meterRepository.findByPropertyIdAndMeterPurposeAndActiveTrue(
                         property.getId(), Meter.MeterPurpose.ELECTRICITY).stream()
                 .filter(m -> m.getMeterType() == MeterType.MAIN).findFirst()
                 .orElseThrow(() -> new InvalidOperationException("ELECTRICITY_TOTAL_REQUIRED",
                         "electricityTotalAmount is required for MAIN_METER_ONLY electricity "
                                 + "(or add a main meter and record its readings)"));
-        BigDecimal units = unitsInWindow(main.getId(), req.getPeriodStartBs(), req.getPeriodEndBs());
+        BigDecimal units = unitsInWindow(main.getId(), fromBs, toBs);
         if (units.signum() <= 0) {
             throw new InvalidOperationException("ELECTRICITY_TOTAL_REQUIRED",
                     "No confirmed main-meter reading in this period - enter the electricity total, "

@@ -96,9 +96,9 @@ public class ReadingDueService {
     /** Owner: every active meter of the property and its state this month. */
     @Transactional(readOnly = true)
     public List<ReadingDueResponse> dueForProperty(UUID propertyId) {
-        String monthStart = periodStart(propertyId);
+        Window w = window(propertyId);
         return activeMeters(propertyId).stream()
-                .map(m -> row(m, monthStart, true, null))
+                .map(m -> row(m, w, true, null))
                 .toList();
     }
 
@@ -112,7 +112,7 @@ public class ReadingDueService {
         }
         List<ReadingDueResponse> out = new ArrayList<>();
         for (TenantPropertyMembership m : activeMemberships(profile.get().getId())) {
-            String monthStart = periodStart(m.getPropertyId());
+            Window w = window(m.getPropertyId());
             Set<UUID> myRooms = currentRooms(m.getId());
             for (Meter meter : activeMeters(m.getPropertyId())) {
                 if (meter.getMeterType() != MeterType.TENANT_SUPPLY) {
@@ -127,7 +127,10 @@ public class ReadingDueService {
                 if (reason == null && readings.findLatestConfirmed(meter.getId()).isEmpty()) {
                     reason = "The owner must record this meter's first reading.";
                 }
-                out.add(row(meter, monthStart, reason == null, reason));
+                if (reason == null) {
+                    reason = w.notOpenReason();
+                }
+                out.add(row(meter, w, reason == null, reason));
             }
         }
         return out;
@@ -156,7 +159,12 @@ public class ReadingDueService {
             throw ApiException.badRequest("NO_FIRST_READING", "The owner must record this meter's first reading.");
         }
         String today = BsCalendar.today();
-        if (thisMonth(meterId, periodStart(meter.getPropertyId())).isPresent()) {
+        Window w = window(meter.getPropertyId());
+        // Batch 30: tenants read the meter in the days before the bill date.
+        if (w.notOpenReason() != null) {
+            throw ApiException.badRequest("READING_WINDOW_CLOSED", w.notOpenReason());
+        }
+        if (thisMonth(meterId, w.openAfter()).isPresent()) {
             throw ApiException.conflict("READING_ALREADY_SUBMITTED",
                     "This month's reading for this meter has already been submitted.");
         }
@@ -197,9 +205,32 @@ public class ReadingDueService {
      * property (its billing day decides), instead of the calendar month. A
      * reading dated on or after it counts as "this period's" reading.
      */
-    private String periodStart(UUID propertyId) {
+    private Window window(UUID propertyId) {
         int billingDay = properties.findById(propertyId).map(p -> (int) p.getBillingDay()).orElse(1);
-        return BsCalendar.billingPeriodStart(BsCalendar.today(), billingDay);
+        return Window.of(BsCalendar.today(), billingDay);
+    }
+
+    /**
+     * Batch 30: the reading period today is in, {@code (openAfter, close]}. A
+     * reading dated in it is "this period's" reading and goes on the bill of the
+     * period that closes on {@code close} (the bill date). Tenants may submit from
+     * {@code opens} ({@value BsCalendar#READING_WINDOW_DAYS} days before) to it.
+     */
+    record Window(String today, String openAfter, String close, String opens) {
+        static Window of(String today, int billingDay) {
+            String[] w = BsCalendar.readingWindowOf(today, billingDay);
+            String opens = BsCalendar.addDays(w[1], -BsCalendar.READING_WINDOW_DAYS);
+            if (opens.compareTo(w[0]) <= 0) {
+                opens = BsCalendar.addDays(w[0], 1);
+            }
+            return new Window(today, w[0], w[1], opens);
+        }
+
+        /** Null while tenants may submit, else when they can. */
+        String notOpenReason() {
+            return today.compareTo(opens) >= 0 ? null
+                    : "Meter readings open on " + opens + ". Submit by " + close + ".";
+        }
     }
 
     /** Null when the tenant may read the meter, else the reason. */
@@ -214,9 +245,9 @@ public class ReadingDueService {
         };
     }
 
-    private ReadingDueResponse row(Meter m, String monthStart, boolean canSubmit, String reason) {
+    private ReadingDueResponse row(Meter m, Window w, boolean canSubmit, String reason) {
         Optional<MeterReading> last = readings.findLatestConfirmed(m.getId());
-        Optional<MeterReading> now = thisMonth(m.getId(), monthStart);
+        Optional<MeterReading> now = thisMonth(m.getId(), w.openAfter());
         List<String> roomNames = rooms.findAllById(coveredRooms(m.getId())).stream()
                 .map(Room::getName).sorted().toList();
         boolean byTenant = now.map(r -> r.getSubmittedBy() != null
@@ -232,20 +263,21 @@ public class ReadingDueService {
                 now.map(MeterReading::getPhotoUrl).orElse(null),
                 byTenant,
                 canSubmit && open,
-                !canSubmit ? reason : (open ? null : "This month's reading has already been submitted."));
+                !canSubmit ? reason : (open ? null : "This month's reading has already been submitted."),
+                w.opens(), w.close());
     }
 
-    /** The meter's BILLING_RUN reading (pending or confirmed) dated this month, if any. */
-    private Optional<MeterReading> thisMonth(UUID meterId, String monthStart) {
+    /** The meter's BILLING_RUN reading (pending or confirmed) of this reading period, if any. */
+    private Optional<MeterReading> thisMonth(UUID meterId, String openAfter) {
         return em.createQuery("""
                 select r from MeterReading r
-                where r.meterId = :meter and r.readingType = :type and r.readingDateBs >= :since
+                where r.meterId = :meter and r.readingType = :type and r.readingDateBs > :since
                   and r.status in (:statuses)
                 order by r.readingDateBs desc
                 """, MeterReading.class)
                 .setParameter("meter", meterId)
                 .setParameter("type", ReadingType.BILLING_RUN)
-                .setParameter("since", monthStart)
+                .setParameter("since", openAfter)
                 .setParameter("statuses", List.of(ReadingStatus.PENDING, ReadingStatus.CONFIRMED))
                 .setMaxResults(1)
                 .getResultStream().findFirst();

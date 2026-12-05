@@ -65,10 +65,13 @@ public class MeterReadingService {
 
     private final MeterReadingRepository readingRepository;
     private final MeterRepository meterRepository;
+    private final com.renterp.domain.property.repository.PropertyRepository propertyRepository;
 
-    public MeterReadingService(MeterReadingRepository readingRepository, MeterRepository meterRepository) {
+    public MeterReadingService(MeterReadingRepository readingRepository, MeterRepository meterRepository,
+                               com.renterp.domain.property.repository.PropertyRepository propertyRepository) {
         this.readingRepository = readingRepository;
         this.meterRepository = meterRepository;
+        this.propertyRepository = propertyRepository;
     }
 
     // ── Submit (creates PENDING) ────────────────────────────────────────────────
@@ -91,10 +94,15 @@ public class MeterReadingService {
             throw new InvalidOperationException("READING_PENDING",
                     "A reading for this meter is already waiting for confirmation. Confirm or discard it first.");
         }
-        // M5: one monthly (BILLING_RUN) reading per meter per BS month.
+        // M5: one monthly (BILLING_RUN) reading per meter per reading period. Batch 30:
+        // the period runs from the day after one bill date to the next (billing day 1:
+        // Mangsir 2 .. Poush 1), the same days the bill takes its units from.
         if (request.getReadingType() == ReadingType.BILLING_RUN && request.getReadingDateBs() != null) {
-            String from = com.renterp.common.util.BsCalendar.monthStart(request.getReadingDateBs());
-            String to = com.renterp.common.util.BsCalendar.monthEnd(request.getReadingDateBs());
+            int billingDay = propertyRepository.findById(meter.getPropertyId())
+                    .map(p -> (int) p.getBillingDay()).orElse(1);
+            String[] w = com.renterp.common.util.BsCalendar.readingWindowOf(request.getReadingDateBs(), billingDay);
+            String from = com.renterp.common.util.BsCalendar.addDays(w[0], 1);
+            String to = w[1];
             if (readingRepository.existsByMeterIdAndReadingTypeAndStatusInAndReadingDateBsBetween(meterId,
                     ReadingType.BILLING_RUN, List.of(ReadingStatus.PENDING, ReadingStatus.CONFIRMED), from, to)) {
                 throw new InvalidOperationException("READING_ALREADY_SUBMITTED",
