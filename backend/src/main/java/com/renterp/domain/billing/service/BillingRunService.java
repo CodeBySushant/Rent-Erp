@@ -294,9 +294,6 @@ public class BillingRunService {
             BillingMath.SplitResult sr = SegmentEngine.splitShared(sharedWater, daysInPeriod, windows, method, remainderTo);
             for (int i = 0; i < n; i++) waterByMember.put(windows.get(i).membershipId(), sr.shares().get(i));
         }
-        if (waterMode == WaterMode.FIXED_PER_TENANT) {
-            require(req.getWaterFixedAmount(), "waterFixedAmount is required for FIXED_PER_TENANT water");
-        }
 
         // ── Charge templates ──────────────────────────────────────────────────────
         // Active charges only: SHARED split segment-aware; FIXED_PER_TENANT prorated per bill.
@@ -310,6 +307,13 @@ public class BillingRunService {
         // split only between the tenants it applies to.
         Map<UUID, java.util.Set<UUID>> excludedCharges = tenantCharges.exclusionsFor(
                 billable.stream().map(ctx -> ctx.membership().getId()).toList());
+        // Batch 27: a fixed water amount is the property's saved water charge (the
+        // setup wizard stores it as "Water Charge"). The amount typed at Create Bill
+        // is only used by properties that have no such charge, so water is never
+        // billed twice. With neither, the bill has no water line.
+        boolean waterFromCharge = charges.stream().anyMatch(BillingRunService::isWaterCharge);
+        BigDecimal fixedWater = waterMode == WaterMode.FIXED_PER_TENANT && !waterFromCharge
+                ? req.getWaterFixedAmount() : null;
         Map<UUID, Map<UUID, BigDecimal>> sharedChargeByMember = new LinkedHashMap<>();
         for (ChargeTemplate c : charges) {
             if (c.getSplitBasis() == ChargeTemplate.SplitBasis.SHARED) {
@@ -372,10 +376,12 @@ public class BillingRunService {
             // Water.
             BigDecimal waterAmt = switch (waterMode) {
                 case INCLUDED_IN_RENT -> BillingMath.zero2();
-                case FIXED_PER_TENANT -> BillingMath.prorate(req.getWaterFixedAmount(), ctx.daysOccupied(), daysInPeriod);
+                case FIXED_PER_TENANT -> fixedWater == null ? BillingMath.zero2()
+                        : BillingMath.prorate(fixedWater, ctx.daysOccupied(), daysInPeriod);
                 case KUKL_SPLIT, BORING_PUMP_ONLY, KUKL_AND_BORING -> waterByMember.getOrDefault(mid, BillingMath.zero2());
             };
-            if (waterMode != WaterMode.INCLUDED_IN_RENT) {
+            if (waterMode != WaterMode.INCLUDED_IN_RENT
+                    && !(waterMode == WaterMode.FIXED_PER_TENANT && fixedWater == null)) {
                 String note = switch (waterMode) {
                     case FIXED_PER_TENANT -> prorated ? "prorated " + ctx.daysOccupied() + "/" + daysInPeriod : null;
                     case KUKL_SPLIT -> "KUKL split";
@@ -408,8 +414,13 @@ public class BillingRunService {
                     amt = BillingMath.prorate(c.getAmount(), chargedDays, daysInPeriod);
                     note = chargedDays < daysInPeriod ? "prorated " + chargedDays + "/" + daysInPeriod : null;
                 }
-                chargesAmt = chargesAmt.add(amt);
-                items.add(new BillLineItem(c.getName(), "CHARGE", null, null, amt, note));
+                if (isWaterCharge(c)) {
+                    waterAmt = waterAmt.add(amt);   // batch 27: counted as water, not "other charges"
+                    items.add(new BillLineItem(c.getName(), "WATER", null, null, amt, note));
+                } else {
+                    chargesAmt = chargesAmt.add(amt);
+                    items.add(new BillLineItem(c.getName(), "CHARGE", null, null, amt, note));
+                }
             }
 
             // Subtotal (penalty is 0 — accrual belongs to the Payment phase).
@@ -962,6 +973,12 @@ public class BillingRunService {
     private BillingRun requireRun(UUID id) {
         return billingRunRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("BillingRun", "id", id));
+    }
+
+    /** Batch 27: the property's saved water charge, as the setup wizard names it. */
+    static boolean isWaterCharge(ChargeTemplate c) {
+        String n = c.getName() == null ? "" : c.getName().trim();
+        return n.equalsIgnoreCase("Water Charge") || n.equalsIgnoreCase("Water");
     }
 
     /**
