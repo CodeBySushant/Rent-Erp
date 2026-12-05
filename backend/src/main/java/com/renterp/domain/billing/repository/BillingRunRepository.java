@@ -22,6 +22,10 @@ public interface BillingRunRepository extends JpaRepository<BillingRun, UUID> {
     Optional<BillingRun> findByPropertyIdAndBillingMonthBsAndStatusNot(
             UUID propertyId, String billingMonthBs, Status status);
 
+    // Batch 30: the latest live run before a period (where its readings stopped).
+    Optional<BillingRun> findFirstByPropertyIdAndStatusNotAndPeriodStartBsLessThanOrderByPeriodStartBsDesc(
+            UUID propertyId, Status status, String periodStartBs);
+
     // B13 — any un-confirmed run for an EARLIER period must be confirmed first.
     List<BillingRun> findByPropertyIdAndStatus(UUID propertyId, Status status);
 

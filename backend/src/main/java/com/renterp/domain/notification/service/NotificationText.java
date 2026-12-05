@@ -28,6 +28,8 @@ final class NotificationText {
             Map.entry(Type.PAYMENT_REJECTED, new String[]{"Payment rejected", "भुगतान अस्वीकृत", "भुक्तानी अस्वीकृत भयो"}),
             Map.entry(Type.READING_SUBMITTED, new String[]{"Meter reading submitted", "मीटर रीडिंग जमा की गई",
                     "मिटर रिडिङ पेस गरियो"}),
+            Map.entry(Type.READING_DUE, new String[]{"Meter reading due", "मीटर रीडिंग जमा करने का समय",
+                    "मिटर रिडिङ पेस गर्ने समय"}),
             Map.entry(Type.REQUEST_CREATED, new String[]{"New request", "नया अनुरोध", "नयाँ अनुरोध"}),
             Map.entry(Type.REQUEST_DECIDED, new String[]{"Request updated", "अनुरोध अपडेट हुआ", "अनुरोध अद्यावधिक भयो"}),
             Map.entry(Type.JOIN_REQUESTED, new String[]{"New join request", "जुड़ने का नया अनुरोध", "सामेल हुने नयाँ अनुरोध"}),

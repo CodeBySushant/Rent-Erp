@@ -183,6 +183,9 @@ public class BillingRunService {
                 .idempotencyKey(req.getIdempotencyKey())
                 .notes(req.getNotes())
                 .build();
+        String[] elecWindow = electricityWindow(property, req);
+        run.setElectricityFromBs(elecWindow[0]);
+        run.setElectricityToBs(elecWindow[1]);
         run = billingRunRepository.saveAndFlush(run);
 
         // Billable set: active memberships whose occupancy overlaps the period.
@@ -262,7 +265,8 @@ public class BillingRunService {
             if (req.getElectricityTotalAmount() != null) {
                 total = req.getElectricityTotalAmount();
             } else {
-                ElectricityEngine.MainMeterTotal mt = electricityEngine.mainMeterTotal(property, req, method);
+                ElectricityEngine.MainMeterTotal mt = electricityEngine.mainMeterTotal(property, req, method,
+                        run.getElectricityFromBs(), run.getElectricityToBs());
                 total = mt.amount();
                 if (mt.nea() != null) applyNea(run, mt.nea());
             }
@@ -270,7 +274,8 @@ public class BillingRunService {
             for (int i = 0; i < n; i++) elecByMember.put(windows.get(i).membershipId(), sr.shares().get(i));
         } else if (elecMode == ElectricityBillingMode.SUB_METERED) {
             ElectricityEngine.SubMeteredResult r = electricityEngine.computeSubMetered(
-                    property, req, roomToMembership, method, memberInfos(billable), daysInPeriod);
+                    property, req, roomToMembership, method, memberInfos(billable), daysInPeriod,
+                    run.getElectricityFromBs(), run.getElectricityToBs());
             elecByMember.putAll(r.amountByMembership());
             elecNote.putAll(r.noteByMembership());
             elecParts.putAll(r.partsByMembership());
@@ -973,6 +978,34 @@ public class BillingRunService {
     private BillingRun requireRun(UUID id) {
         return billingRunRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("BillingRun", "id", id));
+    }
+
+    /**
+     * Batch 30: the meter readings a run bills, dated in {@code (from, to]}.
+     * {@code to} is the period's bill date (the billing day of the next month) or,
+     * when billing earlier, the day the bill is made. {@code from} is where the
+     * previous live run stopped, else the bill date before this period. So a
+     * reading taken on the bill date counts for the month just ended, and a
+     * reading taken after an early bill goes on the next one.
+     */
+    String[] electricityWindow(Property property, CreateBillingRunRequest req) {
+        int billingDay = property.getBillingDay();
+        String to = BsCalendar.readingCloseFor(req.getPeriodStartBs(), billingDay);
+        if (req.getGeneratedAtBs().compareTo(to) < 0) {
+            to = req.getGeneratedAtBs();
+        }
+        String from = billingRunRepository
+                .findFirstByPropertyIdAndStatusNotAndPeriodStartBsLessThanOrderByPeriodStartBsDesc(
+                        property.getId(), Status.CANCELLED, req.getPeriodStartBs())
+                .map(BillingRun::getElectricityToBs)
+                .orElse(null);
+        if (from == null) {
+            from = BsCalendar.readingOpenAfterFor(req.getPeriodStartBs(), billingDay);
+        }
+        if (from.compareTo(to) > 0) {
+            from = to;   // nothing new to bill
+        }
+        return new String[]{from, to};
     }
 
     /** Batch 27: the property's saved water charge, as the setup wizard names it. */
