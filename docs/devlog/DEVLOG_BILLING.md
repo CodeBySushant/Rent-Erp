@@ -214,3 +214,14 @@ The spec (B14 / §18.2) mandates "all proration from a maintained calendar libra
 - **B7 proration adjustment emission** — the Charge domain should create the one-time proration adjustment on `THIS_CYCLE_PRORATED` deactivation (billing already consumes it).
 - **§6.5 second-half gate** — require an INITIAL reading when switching to SUB_METERED (`readingRepository.existsInitialForMeter`) — small Meter-domain follow-up.
 - **RBAC/auth** — still none anywhere (JWT phase).
+
+---
+
+## [2026-12-05] Water once, electricity by reading cut-off (V38)
+
+* The saved "Water Charge" is the fixed water amount; `waterFixedAmount` only
+  when there is none.
+* Each run bills the meter readings dated in `(electricity_from_bs,
+  electricity_to_bs]`, from the previous run's cut-off to the bill date (or the
+  generation date).
+Full record: [DEVLOG_APP_INTEGRATION.md](DEVLOG_APP_INTEGRATION.md) → "Testing on the server".

@@ -171,3 +171,10 @@ Per user directive, every rule we added beyond what the spec strictly requires:
 - **Opening balance**: create + immutable one-shot 409 + missing-direction 400 + GET.
 - **Rent increments (T14, the most complex)**: atomic apply verified live (assignment's `monthlyRent` mutates in same txn), unknown assignment 404, cross-membership 400, before-assignment-start 400, negative 400, ended-assignment 400, list, top-level GET.
 - **TERMINATED gate**: all three write surfaces (deposit, advance, rent increment) refuse operations on a terminated membership.
+
+---
+
+## [2026-12] Deposit history (V37)
+
+`tenant_deposit_entries` and the deposit-ledger endpoints; see
+[DEVLOG_APP_INTEGRATION.md](DEVLOG_APP_INTEGRATION.md) → "V37: deposit history".
