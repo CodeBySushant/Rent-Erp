@@ -36,6 +36,13 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
 
     boolean existsByBillIdAndStatus(UUID billId, Status status);
 
+    // Batch 31: the newest receipt of a bill in a status (the rejected one a
+    // new receipt replaces), and whether a receipt was already sent again.
+    Optional<Payment> findFirstByBillIdAndSourceAndStatusOrderByCreatedAtDesc(
+            UUID billId, com.renterp.domain.payment.entity.Payment.Source source, Status status);
+
+    Optional<Payment> findFirstByReplacesPaymentId(UUID replacesPaymentId);
+
     /** Payments in the given statuses against bills of this billing run. */
     @Query("select count(p) from Payment p, TenantBill b where p.billId = b.id and b.billingRunId = :runId "
             + "and p.status in :statuses")

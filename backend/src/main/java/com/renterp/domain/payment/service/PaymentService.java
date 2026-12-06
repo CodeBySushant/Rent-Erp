@@ -169,6 +169,12 @@ public class PaymentService {
             throw ApiException.conflict("PAYMENT_PENDING",
                     "A payment for this bill is already waiting for the owner.");
         }
+        // Batch 31: sent again after a rejection - the new receipt replaces the
+        // newest rejected one that has not been replaced yet (V39).
+        UUID replaces = payments.findFirstByBillIdAndSourceAndStatusOrderByCreatedAtDesc(
+                        billId, Source.TENANT_PROOF, Status.REJECTED)
+                .filter(r -> payments.findFirstByReplacesPaymentId(r.getId()).isEmpty())
+                .map(Payment::getId).orElse(null);
         Payment p = payments.save(Payment.builder()
                 .propertyId(bill.getPropertyId())
                 .membershipId(bill.getMembershipId())
@@ -181,14 +187,16 @@ public class PaymentService {
                 .reference(req.getReference())
                 .note(req.getNote())
                 .proofFileId(proof.getId())
+                .replacesPaymentId(replaces)
                 .submittedBy(user.userId())
                 .idempotencyKey(blankToNull(idempotencyKey))
                 .build());
-        log.info("Payment proof submitted — bill: {}, amount: {}", billId, p.getAmount());
+        log.info("Payment proof submitted — bill: {}, amount: {}, replaces: {}", billId, p.getAmount(), replaces);
         notifier.toPropertyStaff(bill.getPropertyId(), Notification.Type.PAYMENT_PROOF_WAITING,
-                NotificationService.rs(p.getAmount()) + " · " + bill.getBillingMonthBs() + tenantName(bill.getMembershipId()),
+                NotificationService.rs(p.getAmount()) + " · " + bill.getBillingMonthBs() + tenantName(bill.getMembershipId())
+                        + (replaces == null ? "" : " · sent again"),
                 "BILL", bill.getId());
-        return PaymentResponse.from(p, state(bill));
+        return PaymentResponse.from(p, state(bill), extra(p, bill));
     }
 
     /** Owner accepts a tenant's proof: the bill is reduced, once. */
@@ -210,7 +218,7 @@ public class PaymentService {
         log.info("Payment approved — payment: {}, bill: {}", paymentId, bill.getId());
         notifier.toTenant(bill.getMembershipId(), Notification.Type.PAYMENT_APPROVED,
                 NotificationService.rs(p.getAmount()) + " · " + bill.getBillingMonthBs(), "BILL", bill.getId());
-        return PaymentResponse.from(p, state(bill));
+        return PaymentResponse.from(p, state(bill), extra(p, bill));
     }
 
     @Transactional
@@ -239,15 +247,16 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public List<PaymentResponse> forBill(UUID billId) {
+        TenantBill bill = bills.findById(billId).orElse(null);
         return payments.findByBillIdOrderByCreatedAtDesc(billId).stream()
-                .map(p -> PaymentResponse.from(p, null)).toList();
+                .map(p -> PaymentResponse.from(p, null, extra(p, bill))).toList();
     }
 
     @Transactional(readOnly = true)
     public Page<PaymentResponse> forProperty(UUID propertyId, Status status, Pageable pageable) {
         Page<Payment> page = status == null ? payments.findByPropertyId(propertyId, pageable)
                 : payments.findByPropertyIdAndStatus(propertyId, status, pageable);
-        return page.map(p -> PaymentResponse.from(p, null));
+        return page.map(p -> PaymentResponse.from(p, null, extra(p, null)));
     }
 
     /** The signed-in tenant's own payments, newest first. */
@@ -261,7 +270,7 @@ public class PaymentService {
         if (ids.isEmpty()) {
             return Page.empty(pageable);
         }
-        return payments.findByMembershipIdIn(ids, pageable).map(p -> PaymentResponse.from(p, null));
+        return payments.findByMembershipIdIn(ids, pageable).map(p -> PaymentResponse.from(p, null, extra(p, null)));
     }
 
     // ── Rules ───────────────────────────────────────────────────────────────
@@ -326,7 +335,34 @@ public class PaymentService {
     }
 
     private PaymentResponse response(Payment p) {
-        return PaymentResponse.from(p, bills.findById(p.getBillId()).map(PaymentService::state).orElse(null));
+        TenantBill bill = bills.findById(p.getBillId()).orElse(null);
+        return PaymentResponse.from(p, bill == null ? null : state(bill), extra(p, bill));
+    }
+
+    /**
+     * Batch 31: what the app shows beside a payment - whether it was sent again
+     * (and why the earlier one was rejected), the receipt's type and name, the
+     * bill month and the tenant's name.
+     */
+    private PaymentResponse.Extra extra(Payment p, TenantBill bill) {
+        UUID replacedBy = p.getStatus() == Status.REJECTED
+                ? payments.findFirstByReplacesPaymentId(p.getId()).map(Payment::getId).orElse(null)
+                : null;
+        String previousReason = p.getReplacesPaymentId() == null ? null
+                : payments.findById(p.getReplacesPaymentId()).map(Payment::getRejectionReason).orElse(null);
+        StoredFile proof = p.getProofFileId() == null ? null : files.findById(p.getProofFileId()).orElse(null);
+        TenantBill b = bill != null ? bill : bills.findById(p.getBillId()).orElse(null);
+        return new PaymentResponse.Extra(replacedBy, previousReason,
+                proof == null ? null : proof.getContentType(),
+                proof == null ? null : proof.getOriginalName(),
+                b == null ? null : b.getBillingMonthBs(),
+                tenantFullName(p.getMembershipId()));
+    }
+
+    private String tenantFullName(UUID membershipId) {
+        return memberships.findById(membershipId)
+                .flatMap(m -> profiles.findById(m.getTenantProfileId()))
+                .map(tp -> tp.getFullName()).orElse(null);
     }
 
     private static BillState state(TenantBill b) {
