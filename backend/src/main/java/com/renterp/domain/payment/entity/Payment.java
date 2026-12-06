@@ -60,6 +60,10 @@ public class Payment extends BaseAuditEntity {
     @Column(name = "proof_file_id", columnDefinition = "uuid", updatable = false)
     private UUID proofFileId;
 
+    // Batch 31 (V39): the rejected receipt this one was sent to replace.
+    @Column(name = "replaces_payment_id", columnDefinition = "uuid", updatable = false)
+    private UUID replacesPaymentId;
+
     @Column(name = "submitted_by", columnDefinition = "uuid", nullable = false, updatable = false)
     private UUID submittedBy;
 
