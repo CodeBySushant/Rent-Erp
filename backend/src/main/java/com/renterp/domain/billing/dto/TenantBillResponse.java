@@ -39,6 +39,15 @@ public class TenantBillResponse {
     private final BigDecimal balanceDue;
     private final String paymentStatus;
 
+    // Batch 32: carry-forward. carriedInAmount - unpaid money from older bills
+    // inside totalDue; newCharges - this month's own charges (totalDue without it);
+    // carriedTo* - this bill's balance was moved to that bill.
+    private final BigDecimal carriedInAmount;
+    private final BigDecimal newCharges;
+    private final UUID carriedToBillId;
+    private final BigDecimal carriedOutAmount;
+    private final String carriedToMonthBs;
+
     private final List<BillLineItem> lineItems;
     private final String status;
     private final String generatedAtBs;
@@ -50,7 +59,7 @@ public class TenantBillResponse {
     private final Instant createdAt;
     private final Instant updatedAt;
 
-    private TenantBillResponse(TenantBill b) {
+    private TenantBillResponse(TenantBill b, String carriedToMonthBs) {
         this.id = b.getId();
         this.billingRunId = b.getBillingRunId();
         this.propertyId = b.getPropertyId();
@@ -77,6 +86,11 @@ public class TenantBillResponse {
         this.amountPaid = b.getAmountPaid();
         this.balanceDue = b.getBalanceDue();
         this.paymentStatus = b.getPaymentStatus().name();
+        this.carriedInAmount = b.getCarriedInAmount();
+        this.newCharges = b.newCharges();
+        this.carriedToBillId = b.getCarriedToBillId();
+        this.carriedOutAmount = b.getCarriedOutAmount();
+        this.carriedToMonthBs = carriedToMonthBs;
         this.lineItems = b.getLineItems();
         this.status = b.getStatus().name();
         this.generatedAtBs = b.getGeneratedAtBs();
@@ -89,5 +103,10 @@ public class TenantBillResponse {
         this.updatedAt = b.getUpdatedAt();
     }
 
-    public static TenantBillResponse from(TenantBill b) { return new TenantBillResponse(b); }
+    public static TenantBillResponse from(TenantBill b) { return new TenantBillResponse(b, null); }
+
+    /** With the month of the bill this one was carried to. */
+    public static TenantBillResponse from(TenantBill b, String carriedToMonthBs) {
+        return new TenantBillResponse(b, carriedToMonthBs);
+    }
 }

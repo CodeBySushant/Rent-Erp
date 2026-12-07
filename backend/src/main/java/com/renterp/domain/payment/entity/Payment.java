@@ -64,6 +64,11 @@ public class Payment extends BaseAuditEntity {
     @Column(name = "replaces_payment_id", columnDefinition = "uuid", updatable = false)
     private UUID replacesPaymentId;
 
+    // Batch 32 (V40): the bill the money was applied to when it is not billId -
+    // the receipt was for a bill whose balance was carried forward meanwhile.
+    @Column(name = "applied_bill_id", columnDefinition = "uuid")
+    private UUID appliedBillId;
+
     @Column(name = "submitted_by", columnDefinition = "uuid", nullable = false, updatable = false)
     private UUID submittedBy;
 

@@ -46,11 +46,14 @@ public class BillCorrectionService {
     private final TenantBillAdjustmentRepository adjustmentRepository;
     private final BillCorrectionRepository correctionRepository;
     private final BillingRunRepository billingRunRepository;
+    private final CarryForwardService carryForward;
 
     public BillCorrectionService(TenantBillRepository billRepository,
                                  TenantBillAdjustmentRepository adjustmentRepository,
                                  BillCorrectionRepository correctionRepository,
-                                 BillingRunRepository billingRunRepository) {
+                                 BillingRunRepository billingRunRepository,
+                                 CarryForwardService carryForward) {
+        this.carryForward = carryForward;
         this.billRepository = billRepository;
         this.adjustmentRepository = adjustmentRepository;
         this.correctionRepository = correctionRepository;
@@ -74,6 +77,8 @@ public class BillCorrectionService {
         }
         BigDecimal newTotal = orig.getTotalDue().add(delta).setScale(2, RoundingMode.HALF_UP);
 
+        // Batch 32: a bill carried forward has no balance of its own any more, so a
+        // correction always goes onto the next bill (CARRIED_FORWARD is not UNPAID).
         boolean unpaid = orig.getPaymentStatus() == TenantBill.PaymentStatus.UNPAID
                 && orig.getAmountPaid().compareTo(BigDecimal.ZERO) == 0;
 
@@ -113,6 +118,7 @@ public class BillCorrectionService {
                 .advanceAppliedAmount(orig.getAdvanceAppliedAmount())
                 .finalBill(orig.isFinalBill())
                 .previousBalance(orig.getPreviousBalance())
+                .carriedInAmount(orig.getCarriedInAmount())
                 .subtotal(orig.getSubtotal())
                 .tdsAmount(orig.getTdsAmount())
                 .roundingAdjustment(orig.getRoundingAdjustment())
@@ -132,6 +138,8 @@ public class BillCorrectionService {
 
         orig.setSupersededByBillId(replacement.getId());
         billRepository.save(orig);
+        // Batch 32: balances carried onto the original now belong to the replacement.
+        carryForward.repoint(orig, replacement);
 
         adjustRunTotal(orig.getBillingRunId(), delta);
 

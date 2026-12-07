@@ -115,7 +115,8 @@ public class DashboardService {
         int occupied = (int) q.occupiedRooms(id);
         CurrentBilling current = q.latestRun(id).map(run -> {
             List<TenantBill> bills = q.billsOfRun(run.getId());
-            BigDecimal billed = sum(bills, TenantBill::getTotalDue);
+            // Batch 32: billed = this month's new charges; carried balances were billed before.
+            BigDecimal billed = sum(bills, TenantBill::newCharges);
             BigDecimal paid = sum(bills, TenantBill::getAmountPaid);
             BigDecimal pending = sum(bills, TenantBill::getBalanceDue);
             int paidCount = (int) bills.stream()
@@ -194,7 +195,8 @@ public class DashboardService {
         for (TenantBill b : q.liveBills(membershipIds)) {      // newest month first
             latest.putIfAbsent(b.getMembershipId(), b);
             if (b.getStatus() == TenantBill.Status.ISSUED && b.getBalanceDue().signum() > 0
-                    && b.getDueDateBs() != null && b.getDueDateBs().compareTo(today) < 0) {
+                    && (b.carriedInUnpaid().signum() > 0       // batch 32: carried money is already late
+                        || b.getDueDateBs() != null && b.getDueDateBs().compareTo(today) < 0)) {
                 overdue.add(b.getMembershipId());
             }
         }

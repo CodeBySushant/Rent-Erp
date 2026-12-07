@@ -44,8 +44,11 @@ class PaymentResubmissionTest {
     private final AccessGuard guard = mock(AccessGuard.class);
     private final NotificationService notifier = mock(NotificationService.class);
     private final FileService fileService = mock(FileService.class);
+    private final com.renterp.domain.billing.service.CarryForwardService carryForward =
+            new com.renterp.domain.billing.service.CarryForwardService(bills,
+                    mock(com.renterp.domain.billing.repository.BillCarryForwardRepository.class));
     private final PaymentService service = new PaymentService(payments, bills, files, profiles, memberships,
-            guard, notifier, fileService);
+            guard, notifier, fileService, carryForward);
 
     private final UUID tenantUser = UUID.randomUUID();
     private final UUID billId = UUID.randomUUID();
@@ -131,7 +134,7 @@ class PaymentResubmissionTest {
 
     @Test
     void aSecondWaitingReceiptIsRefused() {
-        when(payments.existsByBillIdAndStatus(billId, Status.PENDING)).thenReturn(true);
+        when(payments.existsWaitingFor(billId, Status.PENDING)).thenReturn(true);
         assertThatThrownBy(() -> service.submitProof(billId, proof(), null))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("already waiting");
@@ -144,7 +147,7 @@ class PaymentResubmissionTest {
         Payment again = Payment.builder().id(UUID.randomUUID()).billId(billId).source(Source.TENANT_PROOF)
                 .status(Status.PENDING).replacesPaymentId(old.getId()).amount(new BigDecimal("5310"))
                 .method(Payment.Method.WALLET).paidAtBs("2083-08-21").build();
-        when(payments.findByBillIdOrderByCreatedAtDesc(billId)).thenReturn(List.of(again, old));
+        when(payments.findForBill(billId)).thenReturn(List.of(again, old));
         when(payments.findFirstByReplacesPaymentId(old.getId())).thenReturn(Optional.of(again));
         when(payments.findById(old.getId())).thenReturn(Optional.of(old));
 

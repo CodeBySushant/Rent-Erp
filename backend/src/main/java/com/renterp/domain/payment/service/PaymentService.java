@@ -8,6 +8,7 @@ import com.renterp.domain.auth.security.AccessGuard;
 import com.renterp.domain.auth.security.AuthUser;
 import com.renterp.domain.billing.entity.TenantBill;
 import com.renterp.domain.billing.repository.TenantBillRepository;
+import com.renterp.domain.billing.service.CarryForwardService;
 import com.renterp.domain.file.entity.StoredFile;
 import com.renterp.domain.file.entity.StoredFile.FilePurpose;
 import com.renterp.domain.file.repository.StoredFileRepository;
@@ -49,6 +50,10 @@ import java.util.UUID;
  * status is APPROVED. A payment can never exceed what is still owed. A repeated
  * submit with the same Idempotency-Key returns the first payment.
  *
+ * Batch 32: a bill whose balance was carried forward takes no new payments
+ * (they go to the bill that holds the money now); a receipt sent before the
+ * carry is applied to that bill when approved ({@code appliedBillId}).
+ *
  * Authorization (who may act on which bill) is checked by the controller.
  */
 @Service
@@ -64,11 +69,14 @@ public class PaymentService {
     private final TenantPropertyMembershipRepository memberships;
     private final AccessGuard guard;
     private final com.renterp.domain.file.service.FileService fileService;
+    private final CarryForwardService carryForward;
 
     public PaymentService(PaymentRepository payments, TenantBillRepository bills, StoredFileRepository files,
                           TenantProfileRepository profiles, TenantPropertyMembershipRepository memberships,
                           AccessGuard guard, NotificationService notifier,
-                          com.renterp.domain.file.service.FileService fileService) {
+                          com.renterp.domain.file.service.FileService fileService,
+                          CarryForwardService carryForward) {
+        this.carryForward = carryForward;
         this.fileService = fileService;
         this.payments = payments;
         this.bills = bills;
@@ -89,6 +97,7 @@ public class PaymentService {
         }
         validateDate(req.getPaidAtBs());
         TenantBill bill = lockPayableBill(billId);
+        requireNotCarried(bill);
         requireWithinBalance(bill, req.getAmount());
 
         Payment p = payments.save(Payment.builder()
@@ -162,10 +171,12 @@ public class PaymentService {
             throw ApiException.badRequest("PROOF_INVALID", "Upload the receipt as a payment proof.");
         }
         TenantBill bill = lockPayableBill(billId);
+        requireNotCarried(bill);
         // H5: the receipt belongs to this bill's property, so the owner can open it.
         proof = fileService.attachToProperty(proof, bill.getPropertyId());
         requireWithinBalance(bill, req.getAmount());
-        if (payments.existsByBillIdAndStatus(billId, Status.PENDING)) {
+        // Batch 32: also a receipt still waiting on an older bill carried onto this one.
+        if (payments.existsWaitingFor(billId, Status.PENDING)) {
             throw ApiException.conflict("PAYMENT_PENDING",
                     "A payment for this bill is already waiting for the owner.");
         }
@@ -204,7 +215,14 @@ public class PaymentService {
     public PaymentResponse approve(UUID paymentId) {
         AuthUser user = guard.requireUser();
         Payment p = lockPending(paymentId);
-        TenantBill bill = lockPayableBill(p.getBillId());
+        TenantBill sentFor = lockPayableBill(p.getBillId());
+        // Batch 32: the receipt's bill may have been carried forward since it was
+        // sent; the money goes to the bill that holds the balance now.
+        TenantBill bill = carryForward.holderForUpdate(sentFor);
+        if (bill != sentFor) {
+            requirePayable(bill);
+            p.setAppliedBillId(bill.getId());
+        }
         if (p.getAmount().compareTo(bill.getBalanceDue()) > 0) {
             throw ApiException.conflict("EXCEEDS_BALANCE", "This payment is more than the bill still owes ("
                     + bill.getBalanceDue().toPlainString() + "). Reject it and ask the tenant to resend.");
@@ -215,7 +233,7 @@ public class PaymentService {
         p.setAppliedAt(Instant.now());
         payments.save(p);
         apply(bill, p.getAmount());
-        log.info("Payment approved — payment: {}, bill: {}", paymentId, bill.getId());
+        log.info("Payment approved — payment: {}, bill: {}, sent for: {}", paymentId, bill.getId(), sentFor.getId());
         notifier.toTenant(bill.getMembershipId(), Notification.Type.PAYMENT_APPROVED,
                 NotificationService.rs(p.getAmount()) + " · " + bill.getBillingMonthBs(), "BILL", bill.getId());
         return PaymentResponse.from(p, state(bill), extra(p, bill));
@@ -248,7 +266,7 @@ public class PaymentService {
     @Transactional(readOnly = true)
     public List<PaymentResponse> forBill(UUID billId) {
         TenantBill bill = bills.findById(billId).orElse(null);
-        return payments.findByBillIdOrderByCreatedAtDesc(billId).stream()
+        return payments.findForBill(billId).stream()
                 .map(p -> PaymentResponse.from(p, null, extra(p, bill))).toList();
     }
 
@@ -296,11 +314,24 @@ public class PaymentService {
     private TenantBill lockPayableBill(UUID billId) {
         TenantBill bill = bills.findByIdForUpdate(billId)
                 .orElseThrow(() -> ApiException.notFound("BILL_NOT_FOUND", "Bill not found."));
+        requirePayable(bill);
+        return bill;
+    }
+
+    private static void requirePayable(TenantBill bill) {
         if (bill.getStatus() != TenantBill.Status.ISSUED || bill.getSupersededByBillId() != null) {
             throw ApiException.badRequest("BILL_NOT_PAYABLE", bill.getStatus() == TenantBill.Status.DRAFT
                     ? "This bill has not been sent yet." : "This bill is no longer active.");
         }
-        return bill;
+    }
+
+    /** Batch 32: money for a carried bill is paid on the bill that holds it now. */
+    private void requireNotCarried(TenantBill bill) {
+        if (bill.getCarriedToBillId() != null) {
+            String month = bills.findById(bill.getCarriedToBillId()).map(TenantBill::getBillingMonthBs).orElse("the newer");
+            throw ApiException.conflict("BILL_CARRIED_FORWARD", "This bill's unpaid balance was moved to the "
+                    + month + " bill. Pay that bill instead.");
+        }
     }
 
     private Payment lockPending(UUID paymentId) {
@@ -351,12 +382,15 @@ public class PaymentService {
         String previousReason = p.getReplacesPaymentId() == null ? null
                 : payments.findById(p.getReplacesPaymentId()).map(Payment::getRejectionReason).orElse(null);
         StoredFile proof = p.getProofFileId() == null ? null : files.findById(p.getProofFileId()).orElse(null);
-        TenantBill b = bill != null ? bill : bills.findById(p.getBillId()).orElse(null);
+        TenantBill b = bill != null && bill.getId() != null && bill.getId().equals(p.getBillId()) ? bill
+                : bills.findById(p.getBillId()).orElse(null);
+        String appliedMonth = p.getAppliedBillId() == null ? null
+                : bills.findById(p.getAppliedBillId()).map(TenantBill::getBillingMonthBs).orElse(null);
         return new PaymentResponse.Extra(replacedBy, previousReason,
                 proof == null ? null : proof.getContentType(),
                 proof == null ? null : proof.getOriginalName(),
                 b == null ? null : b.getBillingMonthBs(),
-                tenantFullName(p.getMembershipId()));
+                tenantFullName(p.getMembershipId()), appliedMonth);
     }
 
     private String tenantFullName(UUID membershipId) {

@@ -84,6 +84,7 @@ public class BillingRunService {
     private final ElectricityEngine electricityEngine;
     private final BillingAsyncService asyncService;
     private final com.renterp.domain.structure.repository.RoomRepository roomRepository;
+    private final CarryForwardService carryForward;
 
     public BillingRunService(PropertyRepository propertyRepository,
                              BillingRunRepository billingRunRepository,
@@ -101,7 +102,9 @@ public class BillingRunService {
                              com.renterp.domain.structure.repository.RoomRepository roomRepository,
                              AdvanceLedgerService advanceLedger,
                              MoveOutRepository moveOutRepository,
-                             TenantChargeService tenantCharges) {
+                             TenantChargeService tenantCharges,
+                             CarryForwardService carryForward) {
+        this.carryForward = carryForward;
         this.tenantCharges = tenantCharges;
         this.advanceLedger = advanceLedger;
         this.moveOutRepository = moveOutRepository;
@@ -491,6 +494,12 @@ public class BillingRunService {
                 }
             }
 
+            // Batch 32: preview of unpaid money from older bills ("Previous balance (month)").
+            // Nothing moves until the run is sent; confirm() recomputes it under locks.
+            List<CarryForwardService.Carry> carried = carryForward.preview(mid, req.getBillingMonthBs());
+            BigDecimal carriedAmt = CarryForwardService.sum(carried);
+            items.addAll(CarryForwardService.lines(carried));
+
             // Total due. Component amounts are already the final reconciled shares (B9 remainder
             // is baked into each share by the split), so it is NOT re-added here.
             BigDecimal totalDue = subtotal
@@ -499,6 +508,7 @@ public class BillingRunService {
                     .add(previousBalance)
                     .add(adjNet)
                     .subtract(advanceApplied)
+                    .add(carriedAmt)
                     .setScale(2, RoundingMode.HALF_UP);
 
             String dueDate = BsCalendar.addDays(req.getGeneratedAtBs(), property.getGracePeriodDays());
@@ -522,6 +532,7 @@ public class BillingRunService {
                     .advanceAppliedAmount(advanceApplied)
                     .finalBill(ctx.finalBill())
                     .previousBalance(previousBalance)
+                    .carriedInAmount(carriedAmt)
                     .subtotal(subtotal)
                     .tdsAmount(tdsAmt)
                     .roundingAdjustment(BillingMath.zero2())
@@ -558,7 +569,7 @@ public class BillingRunService {
                         .build());
             }
 
-            totalBilled = totalBilled.add(totalDue);
+            totalBilled = totalBilled.add(totalDue.subtract(carriedAmt));   // batch 32: new charges only
             if (progress != null) {
                 progress.setProcessedTenants(progress.getProcessedTenants() + 1);
                 progressRepository.save(progress);
@@ -754,7 +765,8 @@ public class BillingRunService {
         List<TenantBill> bills = tenantBillRepository.findByBillingRunId(runId).stream()
                 .filter(b -> b.getStatus() != TenantBill.Status.CANCELLED)
                 .toList();
-        BigDecimal sum = bills.stream().map(TenantBill::getTotalDue)
+        // Batch 32: the run total is new charges only; carried balances are not billed again.
+        BigDecimal sum = bills.stream().map(TenantBill::newCharges)
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
         if (sum.compareTo(run.getTotalBilled().setScale(2, RoundingMode.HALF_UP)) != 0) {
             throw new InvalidOperationException(
@@ -762,6 +774,8 @@ public class BillingRunService {
         }
 
         for (TenantBill b : bills) {
+            // Batch 32: move the tenant's older unpaid balances onto this bill (locks them).
+            carryForward.carryInto(b);
             b.setStatus(TenantBill.Status.ISSUED);
             tenantBillRepository.save(b);
         }
@@ -792,7 +806,23 @@ public class BillingRunService {
         List<TenantBill> bills = tenantBillRepository.findByBillingRunId(runId).stream()
                 .filter(b -> b.getStatus() != TenantBill.Status.CANCELLED)
                 .toList();
+        // Batch 32: a bill whose balance already moved to a later bill cannot be
+        // cancelled; the later month must be cancelled first.
         for (TenantBill b : bills) {
+            if (b.getCarriedToBillId() != null) {
+                String later = tenantBillRepository.findById(b.getCarriedToBillId())
+                        .map(TenantBill::getBillingMonthBs).orElse("a later");
+                throw new InvalidOperationException("BILL_CARRIED_FORWARD",
+                        "The unpaid balance of these bills was moved to the " + later
+                                + " bills. Cancel the " + later + " bills first.");
+            }
+        }
+        for (TenantBill b : bills) {
+            // Batch 32: balances carried onto this bill go back to their older bills.
+            if (b.getStatus() == TenantBill.Status.ISSUED) {
+                carryForward.reverseInto(b, "Billing run " + runId + " cancelled"
+                        + (req != null && req.getReason() != null ? ": " + req.getReason() : ""));
+            }
             b.setStatus(TenantBill.Status.CANCELLED);
             tenantBillRepository.save(b);
             // Release any adjustments this bill consumed, back to PENDING for the next run.
@@ -892,8 +922,11 @@ public class BillingRunService {
                 ? PenaltyFrequency.PER_MONTH : property.getPenaltyFrequency();
         List<PenaltyCharge> out = new ArrayList<>();
         for (TenantBill b : tenantBillRepository.findByMembershipIdAndStatusNot(membershipId, TenantBill.Status.CANCELLED)) {
+            // Batch 32: only a bill's own unpaid charges are late; money carried onto it
+            // from older bills was already charged a fee on the bill it came from.
+            BigDecimal ownUnpaid = b.ownUnpaid();
             if (b.getStatus() != TenantBill.Status.ISSUED || b.getSupersededByBillId() != null
-                    || b.getBalanceDue().signum() <= 0 || b.getDueDateBs() == null) {
+                    || b.getCarriedToBillId() != null || ownUnpaid.signum() <= 0 || b.getDueDateBs() == null) {
                 continue;
             }
             String lateFrom = BsCalendar.addDays(b.getDueDateBs(), property.getPenaltyGraceDays());
@@ -919,7 +952,7 @@ public class BillingRunService {
             long days = Math.max(0, BsCalendar.daysBetween(since, onBs));
             BigDecimal base = switch (type) {
                 case FIXED -> value;
-                case PERCENTAGE -> b.getBalanceDue().multiply(value).divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+                case PERCENTAGE -> ownUnpaid.multiply(value).divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
                 case PER_DAY -> value.multiply(BigDecimal.valueOf(days));
                 case NONE -> BigDecimal.ZERO;
             };
@@ -935,7 +968,7 @@ public class BillingRunService {
             }
             String note = switch (type) {
                 case FIXED -> "late since " + lateFrom;
-                case PERCENTAGE -> value.stripTrailingZeros().toPlainString() + "% of " + b.getBalanceDue().toPlainString();
+                case PERCENTAGE -> value.stripTrailingZeros().toPlainString() + "% of " + ownUnpaid.toPlainString();
                 case PER_DAY -> days + " day(s) late";
                 case NONE -> null;
             };
