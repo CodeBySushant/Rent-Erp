@@ -122,7 +122,7 @@ public class CarryForwardService {
             bills.save(from);
             items.add(BillLineItem.carried(from.getId(), from.getBillingMonthBs(), amount,
                     includesEarlier
-                            ? ""unpaid from " + from.getBillingMonthBs() + " (includes earlier months)"
+                            ? "unpaid from " + from.getBillingMonthBs() + " (includes earlier months)"
                             : "unpaid from " + from.getBillingMonthBs()));
             carried = carried.add(amount);
             log.info("Balance carried forward — from bill: {} ({}), to bill: {}, amount: {}",
