@@ -100,21 +100,26 @@ public class AuthService {
     // ── Login ──────────────────────────────────────────────────────────────────
 
     public AuthResponse loginWithPassword(PasswordLoginRequest request, String userAgent) {
-        String email = normaliseEmail(request.getEmail());
-        // H11: per address and per email, before any password is checked, so
+        // Email or the phone number used at sign-up, told apart by the "@";
+        // a phone is normalised (+977, spaces, dashes) to the stored form.
+        LoginIdentifier id = LoginIdentifier.parse(request.loginId());
+        // H11: per address and per account, before any password is checked, so
         // guessing is slow even across many accounts.
         rateLimiter.hit("login-ip:" + ClientIp.current(), 30, Duration.ofMinutes(15),
                 "LOGIN_RATE_LIMITED", "Too many login attempts. Try again in a few minutes.");
-        rateLimiter.hit("login-email:" + email, 15, Duration.ofMinutes(15),
+        rateLimiter.hit(id.rateLimitKey(), 15, Duration.ofMinutes(15),
                 "LOGIN_RATE_LIMITED", "Too many login attempts. Try again in a few minutes.");
         // L2: BCrypt cannot take more than 72 bytes; no stored password is longer.
         if (PasswordPolicy.tooLongForBcrypt(request.getPassword())) {
-            throw invalidCredentials();
+            throw id.invalidCredentials();
         }
-        User user = userRepository.findByEmailIgnoreCase(email).filter(User::isActive).orElse(null);
+        User user = (id.isEmail()
+                ? userRepository.findByEmailIgnoreCase(id.value())
+                : userRepository.findByPhoneAndActiveTrue(id.value()))
+                .filter(User::isActive).orElse(null);
         if (user == null) {
             passwordEncoder.matches(request.getPassword(), dummyHash);
-            throw invalidCredentials();
+            throw id.noAccount();
         }
         Instant lockedUntil = user.getLoginLockedUntil();
         if (lockedUntil != null && lockedUntil.isAfter(Instant.now())) {
@@ -126,7 +131,7 @@ public class AuthService {
         if (user.getPasswordHash() == null
                 || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
             loginAttempts.recordFailure(user.getId());
-            throw invalidCredentials();
+            throw id.invalidCredentials();
         }
         loginAttempts.recordSuccess(user.getId());
         return tokenService.openSession(user, userAgent);
