@@ -29,3 +29,20 @@ Email codes go through the same `OtpSender` as SMS codes. Locally they are writt
 ## App
 
 Profile → Security (live): change password; change phone / email with a code to the new one; signed-in devices with sign-out and "sign out all other devices"; delete account (password + type DELETE) then back to Login.
+
+---
+
+## [2026-12-07] Owner identity re-verification (V41)
+
+* A stored owner identity is read-only. `POST /api/v1/me/identity/reverification
+  {reason?}` opens a request (PENDING); a second one while one is open → 409
+  `REVERIFICATION_ALREADY_REQUESTED` (also a partial unique index).
+* `PUT /me/identity` for an owner who already has one: 409
+  `IDENTITY_ALREADY_SUBMITTED`, or `REVERIFICATION_PENDING` while waiting.
+  After approval the new documents are saved once; the request becomes
+  COMPLETED and keeps the replaced file ids.
+* `IdentityResponse.reverification` (id, status, reason, requestedAt,
+  decidedAt, decisionNote) and `canUpdate`.
+* For a future admin dashboard: `owner_identity.review_status / reviewed_at /
+  reviewed_by / review_note`; `GET /api/v1/admin/identity-reverifications
+  ?status=`, `POST …/{id}/approve {note?}`, `POST …/{id}/reject {note}` (ADMIN).

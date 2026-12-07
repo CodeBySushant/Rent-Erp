@@ -61,3 +61,16 @@ Implement `FileStorage` for S3 or Supabase Storage and make it the active bean. 
 
 * Unit: `FileTypeSnifferTest`, `LocalFileStorageTest`.
 * Live: `files_test.ps1` — see `docs/api-tests/FileController/TEST_RESULTS.md`.
+
+---
+
+## [2026-12-07] Property photo (V41)
+
+* New purpose `PROPERTY_IMAGE`: photos only (PNG, JPG, WebP, from the bytes),
+  at most 2 MB (`FilePurpose.maxBytes`, 413 `FILE_TOO_LARGE`).
+* `PUT /api/v1/properties/{id}/image {fileId}` (owner / manager): the file must
+  be the caller's own PROPERTY_IMAGE upload; it is tied to the property (so
+  everyone with access can read it) and becomes `properties.image_file_id`; a
+  replaced photo is discarded. `DELETE /api/v1/properties/{id}/image` removes it.
+* `PropertyResponse.imageUrl` = `/api/v1/files/{id}/content` or null. The app
+  crops to 2 : 1 before upload and shows a stock picture when there is none.

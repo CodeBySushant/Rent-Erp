@@ -54,6 +54,8 @@ public class PropertyResponse {
     private final short disputeWindowDays;
     private final boolean active;
     private final String joinCode;
+    /** Batch 33: {@code /api/v1/files/{id}/content} of the property photo, or null (app shows a stock picture). */
+    private final String imageUrl;
     private final Instant createdAt;
     private final Instant updatedAt;
 
@@ -90,6 +92,8 @@ public class PropertyResponse {
         this.disputeWindowDays = property.getDisputeWindowDays();
         this.active = property.isActive();
         this.joinCode = property.getJoinCode();
+        this.imageUrl = property.getImageFileId() == null ? null
+                : "/api/v1/files/" + property.getImageFileId() + "/content";
         this.createdAt = property.getCreatedAt();
         this.updatedAt = property.getUpdatedAt();
     }

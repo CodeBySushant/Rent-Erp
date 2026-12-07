@@ -98,6 +98,7 @@ public class FileService {
         if (file.getSize() > maxBytes) {
             throw tooLarge();
         }
+        requireWithinPurposeLimit(purpose, file.getSize());
         if (propertyId != null) {
             requireCanAttach(user, purpose, propertyId);
         }
@@ -115,6 +116,7 @@ public class FileService {
         if (bytes.length > maxBytes) {
             throw tooLarge();
         }
+        requireWithinPurposeLimit(purpose, bytes.length);
         String type = FileTypeSniffer.detect(bytes).orElseThrow(() -> ApiException.badRequest(
                 "FILE_TYPE_NOT_ALLOWED", "Only JPG, PNG, WebP or PDF files can be uploaded."));
         if (purpose.imagesOnly() && FileTypeSniffer.PDF.equals(type)) {
@@ -357,6 +359,15 @@ public class FileService {
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    /** Batch 33: some purposes have a lower cap (a property photo: 2 MB). */
+    static void requireWithinPurposeLimit(FilePurpose purpose, long size) {
+        long cap = purpose.maxBytes();
+        if (cap > 0 && size > cap) {
+            throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE",
+                    "This photo can be at most " + (cap / (1024 * 1024)) + " MB.");
+        }
+    }
 
     private ApiException tooLarge() {
         return new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE",
