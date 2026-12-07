@@ -98,6 +98,22 @@ public class TenantBill extends BaseAuditEntity {
     @Builder.Default
     private BigDecimal previousBalance = BigDecimal.ZERO;
 
+    /**
+     * Batch 32 (V40): unpaid money from older bills moved onto this one as
+     * "Previous balance". Part of {@link #totalDue}, but not new charges.
+     */
+    @Column(name = "carried_in_amount", nullable = false, precision = 10, scale = 2)
+    @Builder.Default
+    private BigDecimal carriedInAmount = BigDecimal.ZERO;
+
+    /** Batch 32: the bill this one's unpaid balance was moved to, or null. */
+    @Column(name = "carried_to_bill_id", columnDefinition = "uuid")
+    private UUID carriedToBillId;
+
+    /** Batch 32: how much was moved to {@link #carriedToBillId}. */
+    @Column(name = "carried_out_amount", precision = 10, scale = 2)
+    private BigDecimal carriedOutAmount;
+
     @Column(nullable = false, precision = 10, scale = 2)
     @Builder.Default
     private BigDecimal subtotal = BigDecimal.ZERO;
@@ -157,5 +173,27 @@ public class TenantBill extends BaseAuditEntity {
 
     public enum Status { DRAFT, ISSUED, CANCELLED }
 
-    public enum PaymentStatus { UNPAID, PARTIAL, PAID }
+    public enum PaymentStatus { UNPAID, PARTIAL, PAID, CARRIED_FORWARD }
+
+    /** This month's own charges: the total without money carried in from older bills. */
+    public BigDecimal newCharges() {
+        return totalDue.subtract(carriedInAmount == null ? BigDecimal.ZERO : carriedInAmount);
+    }
+
+    /** Carried-in money not paid yet. Payments pay the oldest money first. */
+    public BigDecimal carriedInUnpaid() {
+        BigDecimal in = carriedInAmount == null ? BigDecimal.ZERO : carriedInAmount;
+        BigDecimal left = in.subtract(amountPaid);
+        return left.signum() > 0 ? left.min(balanceDue) : BigDecimal.ZERO;
+    }
+
+    /** What is still unpaid of this month's own charges. */
+    public BigDecimal ownUnpaid() {
+        BigDecimal left = balanceDue.subtract(carriedInUnpaid());
+        return left.signum() > 0 ? left : BigDecimal.ZERO;
+    }
+
+    public boolean wasCarriedForward() {
+        return carriedToBillId != null;
+    }
 }

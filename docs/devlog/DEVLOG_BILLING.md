@@ -225,3 +225,38 @@ The spec (B14 / §18.2) mandates "all proration from a maintained calendar libra
   electricity_to_bs]`, from the previous run's cut-off to the bill date (or the
   generation date).
 Full record: [DEVLOG_APP_INTEGRATION.md](DEVLOG_APP_INTEGRATION.md) → "Testing on the server".
+
+---
+
+## [2026-12-07] Carry forward (V40)
+
+When a month's bill is **sent** (run confirmed), the tenant's older bills that
+still owe money are carried onto it.
+
+* **Older bill:** keeps its lines, total and payments. Its balance becomes 0,
+  `payment_status = CARRIED_FORWARD`, `carried_to_bill_id` / `carried_out_amount`
+  say where the money went. It takes no new payments (409 `BILL_CARRIED_FORWARD`).
+* **New bill:** a "Previous balance" line per older bill (`sourceBillId`,
+  `sourceMonthBs`); `carried_in_amount` is part of `total_due` but not new
+  charges (`newCharges` in the response). Run `total_billed` and the dashboard's
+  "billed" count new charges only; payments are the only income.
+* **Draft vs send:** the draft shows a preview. Sending locks the older bills
+  (`findCarryableForUpdate`, oldest first) and recomputes from their balances
+  at that moment, so a payment made in between is respected.
+* **Audit / duplicates:** one `bill_carry_forwards` row per move;
+  `uq_carry_from_active` allows one ACTIVE move per older bill.
+* **Cancel:** cancelling a sent run gives carried balances back to their older
+  bills (rows → REVERSED). A run whose bills were already carried cannot be
+  cancelled before the later run (`BILL_CARRIED_FORWARD`).
+* **Receipts:** a receipt sent for a bill that is carried before approval is
+  applied to the bill holding the money (`payments.applied_bill_id`); a new
+  receipt is refused while one waits on a bill carried into it.
+* **Corrections:** a carried bill is always corrected on the next bill; a
+  cancel-and-regenerate copy of a bill with carried money keeps it (moves are
+  re-pointed).
+* **Late fees:** only on a bill's own unpaid charges (payments pay carried
+  money first); carried money is not charged again. Unpaid carried money
+  counts as overdue.
+
+Tests: `CarryForwardServiceTest`, `PaymentCarryForwardTest`,
+`CarryForwardCorrectionAndRunTest`.

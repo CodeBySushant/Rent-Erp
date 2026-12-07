@@ -112,7 +112,7 @@ public class DashboardQueries {
         return em.createQuery("""
                 select count(distinct b.membershipId) from TenantBill b
                 where b.propertyId = :pid and b.status = :issued and b.supersededByBillId is null
-                  and b.balanceDue > 0 and b.dueDateBs < :today
+                  and b.balanceDue > 0 and (b.dueDateBs < :today or b.carriedInAmount > b.amountPaid)
                 """, Long.class)
                 .setParameter("pid", propertyId)
                 .setParameter("issued", TenantBill.Status.ISSUED)

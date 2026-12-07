@@ -134,7 +134,8 @@ public class MyStayService {
             latest.putIfAbsent(b.getMembershipId(), b);
             if (b.getStatus() == TenantBill.Status.ISSUED) {
                 owed.merge(b.getMembershipId(), b.getBalanceDue(), BigDecimal::add);
-                if (b.getBalanceDue().signum() > 0 && b.getDueDateBs() != null && b.getDueDateBs().compareTo(today) < 0) {
+                if (b.getBalanceDue().signum() > 0 && (b.carriedInUnpaid().signum() > 0
+                        || b.getDueDateBs() != null && b.getDueDateBs().compareTo(today) < 0)) {
                     overdue.add(b.getMembershipId());
                 }
             }

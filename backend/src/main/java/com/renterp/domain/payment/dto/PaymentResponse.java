@@ -14,6 +14,9 @@ import java.util.UUID;
  * {@code previousRejectionReason} - why the replaced receipt was rejected.
  * {@code proofContentType} / {@code proofFileName} let the app show a photo or
  * a PDF; {@code billingMonthBs} / {@code tenantName} are filled in lists.
+ *
+ * <p>Batch 32: {@code appliedBillId} / {@code appliedMonthBs} - the bill the money
+ * went to, when the receipt's own bill had been carried forward to it.
  */
 public record PaymentResponse(UUID id, UUID billId, UUID membershipId, UUID propertyId, BigDecimal amount,
                               String method, String source, String status, String paidAtBs, String reference,
@@ -21,7 +24,8 @@ public record PaymentResponse(UUID id, UUID billId, UUID membershipId, UUID prop
                               Instant decidedAt, Instant createdAt, BillState bill,
                               UUID replacesPaymentId, UUID replacedByPaymentId, String previousRejectionReason,
                               String proofContentType, String proofFileName,
-                              String billingMonthBs, String tenantName) {
+                              String billingMonthBs, String tenantName,
+                              UUID appliedBillId, String appliedMonthBs) {
 
     /** The bill after the payment (null in list responses). */
     public record BillState(BigDecimal totalDue, BigDecimal amountPaid, BigDecimal balanceDue, String paymentStatus) {
@@ -29,8 +33,8 @@ public record PaymentResponse(UUID id, UUID billId, UUID membershipId, UUID prop
 
     /** Details looked up beside the payment row; any may be null. */
     public record Extra(UUID replacedByPaymentId, String previousRejectionReason, String proofContentType,
-                        String proofFileName, String billingMonthBs, String tenantName) {
-        public static final Extra NONE = new Extra(null, null, null, null, null, null);
+                        String proofFileName, String billingMonthBs, String tenantName, String appliedMonthBs) {
+        public static final Extra NONE = new Extra(null, null, null, null, null, null, null);
     }
 
     public static PaymentResponse from(Payment p, BillState bill) {
@@ -44,6 +48,7 @@ public record PaymentResponse(UUID id, UUID billId, UUID membershipId, UUID prop
                 p.getProofFileId() == null ? null : "/api/v1/files/" + p.getProofFileId() + "/content",
                 p.getRejectionReason(), p.getDecidedAt(), p.getCreatedAt(), bill,
                 p.getReplacesPaymentId(), x.replacedByPaymentId(), x.previousRejectionReason(),
-                x.proofContentType(), x.proofFileName(), x.billingMonthBs(), x.tenantName());
+                x.proofContentType(), x.proofFileName(), x.billingMonthBs(), x.tenantName(),
+                p.getAppliedBillId(), x.appliedMonthBs());
     }
 }

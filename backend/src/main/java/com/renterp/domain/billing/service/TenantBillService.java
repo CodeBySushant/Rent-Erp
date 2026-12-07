@@ -27,7 +27,7 @@ public class TenantBillService {
 
     @Transactional(readOnly = true)
     public TenantBillResponse getById(UUID id) {
-        return TenantBillResponse.from(tenantBillRepository.findById(id)
+        return response(tenantBillRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("TenantBill", "id", id)));
     }
 
@@ -37,7 +37,7 @@ public class TenantBillService {
             throw new ResourceNotFoundException("BillingRun", "id", runId);
         }
         return tenantBillRepository.findByBillingRunId(runId).stream()
-                .map(TenantBillResponse::from).toList();
+                .map(this::response).toList();
     }
 
     @Transactional(readOnly = true)
@@ -47,6 +47,13 @@ public class TenantBillService {
                 ? tenantBillRepository.findByMembershipId(membershipId, pageable)
                 : tenantBillRepository.findByMembershipIdAndStatusNot(membershipId,
                         com.renterp.domain.billing.entity.TenantBill.Status.DRAFT, pageable);
-        return page.map(TenantBillResponse::from);
+        return page.map(this::response);
+    }
+
+    /** Batch 32: a carried bill names the month its balance went to. */
+    private TenantBillResponse response(TenantBill b) {
+        String to = b.getCarriedToBillId() == null ? null
+                : tenantBillRepository.findById(b.getCarriedToBillId()).map(TenantBill::getBillingMonthBs).orElse(null);
+        return TenantBillResponse.from(b, to);
     }
 }
