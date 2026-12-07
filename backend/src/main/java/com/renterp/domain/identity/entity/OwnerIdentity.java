@@ -17,7 +17,7 @@ import lombok.experimental.SuperBuilder;
 import java.time.Instant;
 import java.util.UUID;
 
-/** An owner's ID document and selfie (V24). Stored only; never reviewed. */
+/** An owner's ID document and selfie (V24). Review columns (V41) are for a future admin dashboard. */
 @Entity
 @Table(name = "owner_identity")
 @Getter
@@ -42,4 +42,18 @@ public class OwnerIdentity extends BaseAuditEntity {
     private UUID selfieFileId;
     @Column(name = "submitted_at", nullable = false)
     private Instant submittedAt;
+
+    // Batch 33 (V41): room for a developer / admin review. SUBMITTED until reviewed.
+    @Enumerated(EnumType.STRING)
+    @Column(name = "review_status", nullable = false, length = 20)
+    @lombok.Builder.Default
+    private ReviewStatus reviewStatus = ReviewStatus.SUBMITTED;
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+    @Column(name = "reviewed_by", columnDefinition = "uuid")
+    private UUID reviewedBy;
+    @Column(name = "review_note", columnDefinition = "TEXT")
+    private String reviewNote;
+
+    public enum ReviewStatus { SUBMITTED, APPROVED, REJECTED }
 }

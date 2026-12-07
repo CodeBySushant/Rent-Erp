@@ -26,9 +26,25 @@ public class PropertyController {
     private static final Logger log = LogManager.getLogger(PropertyController.class);
 
     private final PropertyService propertyService;
+    private final com.renterp.domain.property.service.PropertyImageService imageService;
 
-    public PropertyController(PropertyService propertyService) {
+    public PropertyController(PropertyService propertyService,
+                              com.renterp.domain.property.service.PropertyImageService imageService) {
         this.propertyService = propertyService;
+        this.imageService = imageService;
+    }
+
+    // ── PUT / DELETE /api/v1/properties/{id}/image (batch 33) ───────────────────
+    @PutMapping("/{id}/image")
+    public ResponseEntity<ApiResponse<PropertyResponse>> setImage(
+            @PathVariable UUID id,
+            @Valid @RequestBody com.renterp.domain.property.dto.SetPropertyImageRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Property photo saved", imageService.set(id, request.fileId())));
+    }
+
+    @DeleteMapping("/{id}/image")
+    public ResponseEntity<ApiResponse<PropertyResponse>> removeImage(@PathVariable UUID id) {
+        return ResponseEntity.ok(ApiResponse.success("Property photo removed", imageService.remove(id)));
     }
 
     // ── POST /api/v1/properties ────────────────────────────────────────────────

@@ -59,12 +59,19 @@ public class StoredFile {
         KYC_ID_FRONT, KYC_ID_BACK, KYC_SELFIE, METER_PHOTO, PAYMENT_PROOF,
         PAYMENT_QR, PROFILE_PHOTO, AGREEMENT, REQUEST_PHOTO, OTHER,
         /** Contact Support attachment (V29): photo or PDF, readable by its owner and admins only. */
-        SUPPORT_ATTACHMENT;
+        SUPPORT_ATTACHMENT,
+        /** Batch 33 (V41): a property's cropped photo; at most 2 MB. */
+        PROPERTY_IMAGE;
+
+        /** Batch 33: a lower size cap than the general one, or 0 for none. */
+        public long maxBytes() {
+            return this == PROPERTY_IMAGE ? 2L * 1024 * 1024 : 0;
+        }
 
         /** Photos only: no PDF where the app shows the file as an image. */
         public boolean imagesOnly() {
             return switch (this) {
-                case KYC_SELFIE, METER_PHOTO, PAYMENT_QR, PROFILE_PHOTO, REQUEST_PHOTO -> true;
+                case KYC_SELFIE, METER_PHOTO, PAYMENT_QR, PROFILE_PHOTO, REQUEST_PHOTO, PROPERTY_IMAGE -> true;
                 default -> false;
             };
         }

@@ -159,6 +159,10 @@ public class Property extends BaseAuditEntity {
     @Builder.Default
     private boolean active = true;
 
+    // Batch 33 (V41): the property's cropped photo (stored_files, PROPERTY_IMAGE), or null.
+    @Column(name = "image_file_id", columnDefinition = "uuid")
+    private UUID imageFileId;
+
     // createdAt / updatedAt are inherited from BaseAuditEntity and set by JPA auditing
 
     public enum ElectricityBillingMode {
