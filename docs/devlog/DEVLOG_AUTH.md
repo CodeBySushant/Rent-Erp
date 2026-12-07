@@ -36,7 +36,7 @@
 | POST | `/otp/verify` | public | `{verificationId, code}` → `{verificationToken, expiresInSeconds}` (sign-up) |
 | POST | `/register` | public | `{name, phone, email, password, role, preferredLanguage, verificationToken}` → 201 `AuthResponse` |
 | POST | `/login` | public | `{verificationId, code}` → `AuthResponse` |
-| POST | `/login/password` | public | `{email, password}` → `AuthResponse` |
+| POST | `/login/password` | public | `{identifier, password}` → `AuthResponse`. `identifier` is the email or the phone number used at sign-up; older apps send `email` instead, which still works |
 | POST | `/password/forgot` | public | `{email}` or `{phone}` → `{verificationId, expiresInSeconds, resendAfterSeconds}` (V28, see DEVLOG_PASSWORD_RESET) |
 | POST | `/password/reset` | public | `{verificationId, code, newPassword}` → `AuthResponse`; every other session ended |
 | POST | `/refresh` | public | `{refreshToken}` → `AuthResponse` (rotated) |
@@ -72,14 +72,42 @@
 
 | Status | Codes |
 |---|---|
-| 400 | `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_PARAMETER`, `MISSING_PARAMETER`, `OTP_INCORRECT`, `PASSWORD_WEAK`, `ROLE_NOT_ALLOWED`, `VERIFICATION_PHONE_MISMATCH`, `INVALID_OPERATION` |
-| 401 | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `SESSION_REVOKED`, `INVALID_CREDENTIALS`, `REFRESH_INVALID`, `ACCOUNT_DISABLED` |
+| 400 | `IDENTIFIER_REQUIRED`, `INVALID_EMAIL`, `INVALID_PHONE`, `VALIDATION_FAILED`, `MALFORMED_REQUEST`, `INVALID_PARAMETER`, `MISSING_PARAMETER`, `OTP_INCORRECT`, `PASSWORD_WEAK`, `ROLE_NOT_ALLOWED`, `VERIFICATION_PHONE_MISMATCH`, `INVALID_OPERATION` |
+| 401 | `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `SESSION_REVOKED`, `INVALID_CREDENTIALS`, `PHONE_NOT_REGISTERED`, `REFRESH_INVALID`, `ACCOUNT_DISABLED` |
 | 403 | `FORBIDDEN` |
 | 404 | `NOT_FOUND`, `ACCOUNT_NOT_FOUND` |
 | 409 | `PHONE_TAKEN`, `EMAIL_TAKEN`, `DUPLICATE`, `DATA_CONFLICT` |
 | 410 | `OTP_EXPIRED`, `VERIFICATION_INVALID`, `VERIFICATION_EXPIRED` |
 | 429 | `OTP_RESEND_TOO_SOON`, `OTP_RATE_LIMITED`, `OTP_TOO_MANY_ATTEMPTS`, `LOGIN_LOCKED` |
 | 503 | `SMS_NOT_CONFIGURED` |
+
+## Email or phone number + password (V42, 2026-12-07)
+
+* One login field. Text with an `@` is an email (trimmed, lower-cased);
+  anything else is a phone number, normalised by `NepalPhone.normalise`:
+  spaces, dashes, dots and brackets are ignored and a `+977` / `00977` / `977`
+  country code or one leading `0` is dropped, giving the stored form
+  `^(97|98)\d{8}$`. Neither form: `400 INVALID_EMAIL` / `INVALID_PHONE`.
+  (`LoginIdentifier`.)
+* The same password check, lockout (`LoginAttemptService`) and dummy-hash
+  timing as email login. Rate limits: 30 per 15 min per IP, 15 per 15 min per
+  account (`login-email:` / `login-phone:` buckets).
+* Wrong password: `401 INVALID_CREDENTIALS` ("Incorrect email or password." /
+  "Incorrect phone number or password."). Unknown email: the same (as before).
+  Unknown phone: `401 PHONE_NOT_REGISTERED`; sign-up already says whether a
+  number is taken, so this reveals nothing new.
+* Sign-up stores the phone in the same form (`RegisterRequest.setPhone`
+  normalises before validation), so `+977 981-234-5678` and `9812345678` are
+  one account; `users.phone` is UNIQUE (V1).
+* V42 tidies any stored number not in that form where the tidy form is free,
+  then adds `ck_users_phone_format` only if every row matches (a CHECK applies
+  to updates too, so an untidy old row would otherwise block changes to that
+  account).
+* No OTP is involved; phone OTP login (where the branch has it) is unchanged.
+* Tests: `NepalPhoneTest`, `LoginIdentifierTest`, `PasswordLoginTest` (email,
+  phone in any format, older `email` field, wrong password counted, unknown
+  phone, unknown email, invalid input, rate-limit buckets, disabled account,
+  sign-up normalisation).
 
 ## Tests
 
