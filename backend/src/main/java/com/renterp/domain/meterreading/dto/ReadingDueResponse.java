@@ -8,7 +8,8 @@ import java.util.UUID;
  * One meter and where its reading for the current BS month stands.
  *
  * @param thisMonth   NONE (nothing yet), PENDING (submitted, waiting for the
- *                    owner) or CONFIRMED
+ *                    owner), CONFIRMED, or SKIPPED (batch 36: the owner skipped it;
+ *                    its units go into next month's reading)
  * @param canSubmit   for the tenant view: whether the caller may submit it
  * @param reason      why not, when {@code canSubmit} is false
  * @param windowOpensBs  batch 30: first day tenants may submit this period's reading

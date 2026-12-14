@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -44,6 +45,7 @@ public class JoinRequestService {
     private final PropertyRepository propertyRepository;
     private final BlockedTenantService blockedService;
     private final MembershipService membershipService;
+    private final List<Integer> cooldownSteps;
 
     public JoinRequestService(JoinRequestRepository joinRepository,
                                TenantProfileRepository profileRepository,
@@ -51,8 +53,12 @@ public class JoinRequestService {
                                BlockedTenantService blockedService,
                                MembershipService membershipService, NotificationService notifier,
                                @org.springframework.beans.factory.annotation.Value(
-                                       "${app.tenancy.join-request-ttl-hours:24}") long ttlHours) {
+                                       "${app.tenancy.join-request-ttl-hours:24}") long ttlHours,
+                               @org.springframework.beans.factory.annotation.Value(
+                                       "${app.tenancy.join-reject-cooldown-minutes:30,120,480}")
+                               String cooldownMinutes) {
         this.requestTtl = Duration.ofHours(Math.max(1, ttlHours));
+        this.cooldownSteps = parseSteps(cooldownMinutes);
         this.joinRepository = joinRepository;
         this.profileRepository = profileRepository;
         this.propertyRepository = propertyRepository;
@@ -85,6 +91,14 @@ public class JoinRequestService {
             throw new InvalidOperationException(
                     "This landlord is not accepting new join requests from you at this time");
         }
+
+        // Batch 36: after a rejection the tenant waits before asking the same
+        // property again: 30 min, then 2 h, then 8 h (counted since the last
+        // acceptance there, within 30 days). Other properties are not affected.
+        cooldownLeft(req.getTenantProfileId(), req.getPropertyId(), Instant.now()).ifPresent(left -> {
+            throw com.renterp.common.exception.ApiException.tooManyRequests("JOIN_COOLDOWN",
+                    "The owner declined your last request. You can ask again in " + waitText(left) + ".");
+        });
 
         // T4 — one PENDING per (tenant, property). Expire any stale PENDING first.
         joinRepository.findByTenantProfileIdAndPropertyIdAndStatus(
@@ -224,6 +238,51 @@ public class JoinRequestService {
                         + (req.getResponseMessage() == null ? "" : " · " + req.getResponseMessage()),
                 "JOIN_REQUEST", jr.getId());
         return JoinRequestResponse.from(joinRepository.saveAndFlush(jr), requestTtl);
+    }
+
+    /** Batch 36: how long the tenant must still wait after rejections here, if at all. */
+    java.util.Optional<Duration> cooldownLeft(UUID tenantProfileId, UUID propertyId, Instant now) {
+        List<JoinRequest> decided = joinRepository
+                .findByTenantProfileIdAndPropertyIdAndStatusInAndRespondedAtAfterOrderByRespondedAtDesc(
+                        tenantProfileId, propertyId,
+                        List.of(JoinRequestStatus.REJECTED, JoinRequestStatus.ACCEPTED),
+                        now.minus(Duration.ofDays(30)));
+        int rejections = 0;
+        for (JoinRequest j : decided) {
+            if (j.getStatus() == JoinRequestStatus.ACCEPTED) {
+                break;
+            }
+            rejections++;
+        }
+        if (rejections == 0) {
+            return java.util.Optional.empty();
+        }
+        int minutes = cooldownSteps.get(Math.min(rejections, cooldownSteps.size()) - 1);
+        Instant until = decided.get(0).getRespondedAt().plus(Duration.ofMinutes(minutes));
+        return until.isAfter(now) ? java.util.Optional.of(Duration.between(now, until)) : java.util.Optional.empty();
+    }
+
+    /** "30,120,480" -> [30, 120, 480]; anything unreadable falls back to those. */
+    static List<Integer> parseSteps(String text) {
+        try {
+            List<Integer> steps = java.util.Arrays.stream(text.split(","))
+                    .map(String::trim).filter(x -> !x.isEmpty()).map(Integer::parseInt)
+                    .filter(x -> x > 0).toList();
+            return steps.isEmpty() ? List.of(30, 120, 480) : steps;
+        } catch (RuntimeException e) {
+            return List.of(30, 120, 480);
+        }
+    }
+
+    /** "1 h 45 min", "25 min", "1 min". */
+    static String waitText(Duration left) {
+        long mins = Math.max(1, (left.getSeconds() + 59) / 60);
+        long h = mins / 60;
+        long m = mins % 60;
+        if (h == 0) {
+            return m + " min";
+        }
+        return m == 0 ? h + " h" : h + " h " + m + " min";
     }
 
     private String propertyName(UUID propertyId) {

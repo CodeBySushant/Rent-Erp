@@ -24,6 +24,8 @@ import com.renterp.domain.meterreading.entity.MeterReading;
 import com.renterp.domain.meterreading.entity.MeterReading.ReadingStatus;
 import com.renterp.domain.meterreading.entity.MeterReading.ReadingType;
 import com.renterp.domain.meterreading.repository.MeterReadingRepository;
+import com.renterp.domain.meterreading.repository.MeterReadingSkipRepository;
+import com.renterp.domain.meterreading.entity.MeterReadingSkip;
 import com.renterp.domain.structure.entity.Room;
 import com.renterp.domain.structure.repository.RoomRepository;
 import com.renterp.domain.tenancy.entity.RoomAssignment;
@@ -69,14 +71,16 @@ public class ReadingDueService {
     private final EntityManager em;
     private final com.renterp.domain.property.repository.PropertyRepository properties;
     private final com.renterp.domain.file.service.FileService fileService;
+    private final MeterReadingSkipRepository skips;
 
-    public ReadingDueService(AccessGuard guard, MeterRepository meters, MeterRoomCoverageRepository coverage,
+    public ReadingDueService(MeterReadingSkipRepository skips, AccessGuard guard, MeterRepository meters, MeterRoomCoverageRepository coverage,
                              MeterReadingRepository readings, MeterReadingService readingService,
                              RoomRepository rooms, TenantProfileRepository profiles,
                              TenantPropertyMembershipRepository memberships, RoomAssignmentRepository assignments,
                              StoredFileRepository files, EntityManager em, NotificationService notifier,
                              com.renterp.domain.property.repository.PropertyRepository properties,
                              com.renterp.domain.file.service.FileService fileService) {
+        this.skips = skips;
         this.properties = properties;
         this.fileService = fileService;
         this.guard = guard;
@@ -127,6 +131,9 @@ public class ReadingDueService {
                 if (reason == null && readings.findLatestConfirmed(meter.getId()).isEmpty()) {
                     reason = "The owner must record this meter's first reading.";
                 }
+                if (reason == null && skipped(meter.getId(), w)) {
+                    reason = SKIPPED_REASON;
+                }
                 if (reason == null) {
                     reason = w.notOpenReason();
                 }
@@ -164,6 +171,9 @@ public class ReadingDueService {
         if (w.notOpenReason() != null) {
             throw ApiException.badRequest("READING_WINDOW_CLOSED", w.notOpenReason());
         }
+        if (skipped(meterId, w)) {
+            throw ApiException.conflict("READING_SKIPPED", SKIPPED_REASON);
+        }
         if (thisMonth(meterId, w.openAfter()).isPresent()) {
             throw ApiException.conflict("READING_ALREADY_SUBMITTED",
                     "This month's reading for this meter has already been submitted.");
@@ -196,6 +206,57 @@ public class ReadingDueService {
                 meter.getLabel() + " · " + req.getReadingValue().toPlainString() + " · " + profile.getFullName(),
                 "METER", meterId);
         return saved;
+    }
+
+    // ── Batch 36: Skip this month (CR-35) ───────────────────────────────────
+
+    static final String SKIPPED_REASON =
+            "The owner skipped this month's reading. Its units are counted in next month's reading.";
+
+    /**
+     * Owner skips a meter's reading for the period closing now: no reading is
+     * expected and nothing is billed from the meter this month; the next
+     * reading's units cover both months. Only while no reading of this period
+     * has been sent, and only for a meter that has its first reading.
+     */
+    @Transactional
+    public ReadingDueResponse skip(UUID meterId) {
+        AuthUser user = guard.requireUser();
+        Meter meter = meters.findById(meterId)
+                .filter(x -> x.isActive() && x.getStatus() == MeterStatus.ACTIVE)
+                .orElseThrow(() -> ApiException.notFound("METER_NOT_FOUND", "Meter not found."));
+        Window w = window(meter.getPropertyId());
+        if (readings.findLatestConfirmed(meterId).isEmpty()) {
+            throw ApiException.badRequest("NO_FIRST_READING", "Record this meter's first reading instead.");
+        }
+        if (thisMonth(meterId, w.openAfter()).isPresent()) {
+            throw ApiException.conflict("READING_ALREADY_SUBMITTED",
+                    "This month's reading has already been sent. Confirm or discard it instead.");
+        }
+        if (!skipped(meterId, w)) {
+            skips.save(MeterReadingSkip.builder()
+                    .meterId(meterId)
+                    .propertyId(meter.getPropertyId())
+                    .periodCloseBs(w.close())
+                    .skippedBy(user.userId())
+                    .build());
+        }
+        return row(meter, w, true, null);
+    }
+
+    /** Owner takes a skip back (while this period's reading is still missing). */
+    @Transactional
+    public ReadingDueResponse unskip(UUID meterId) {
+        Meter meter = meters.findById(meterId)
+                .orElseThrow(() -> ApiException.notFound("METER_NOT_FOUND", "Meter not found."));
+        Window w = window(meter.getPropertyId());
+        skips.findByMeterIdAndPeriodCloseBs(meterId, w.close()).ifPresent(skips::delete);
+        skips.flush();
+        return row(meter, w, true, null);
+    }
+
+    private boolean skipped(UUID meterId, Window w) {
+        return skips.existsByMeterIdAndPeriodCloseBs(meterId, w.close());
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
@@ -253,17 +314,19 @@ public class ReadingDueService {
         boolean byTenant = now.map(r -> r.getSubmittedBy() != null
                 && profiles.findByUserId(r.getSubmittedBy()).isPresent()).orElse(false);
         boolean open = now.isEmpty();
+        boolean skippedNow = open && skipped(m.getId(), w);
         return new ReadingDueResponse(m.getId(), m.getPropertyId(), m.getLabel(), m.getSerialNumber(),
                 m.getMeterType().name(), m.getMeterPurpose().name(), m.getReadingResponsibility().name(), roomNames,
                 last.map(MeterReading::getReadingValue).orElse(null),
                 last.map(MeterReading::getReadingDateBs).orElse(null),
-                now.map(r -> r.getStatus().name()).orElse("NONE"),
+                now.map(r -> r.getStatus().name()).orElse(skippedNow ? "SKIPPED" : "NONE"),
                 now.map(MeterReading::getId).orElse(null),
                 now.map(MeterReading::getReadingValue).orElse(null),
                 now.map(MeterReading::getPhotoUrl).orElse(null),
                 byTenant,
-                canSubmit && open,
-                !canSubmit ? reason : (open ? null : "This month's reading has already been submitted."),
+                canSubmit && open && !skippedNow,
+                !canSubmit ? reason : (skippedNow ? SKIPPED_REASON
+                        : open ? null : "This month's reading has already been submitted."),
                 w.opens(), w.close());
     }
 

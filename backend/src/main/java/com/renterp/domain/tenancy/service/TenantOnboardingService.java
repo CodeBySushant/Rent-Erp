@@ -116,6 +116,18 @@ public class TenantOnboardingService {
         this.depositService = depositService;
     }
 
+    /**
+     * Batch 36: opens "Update skipped meter reading" tasks for a newcomer on a
+     * skipped meter. Set by Spring; unit tests that build this service by hand
+     * leave it null and get no tasks.
+     */
+    private com.renterp.domain.meterreading.service.ReadingTaskService readingTasks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setReadingTasks(com.renterp.domain.meterreading.service.ReadingTaskService readingTasks) {
+        this.readingTasks = readingTasks;
+    }
+
     @Transactional
     public AddTenantResponse addTenant(UUID propertyId, AddTenantRequest req) {
         // ── 1. Check everything first ──────────────────────────────────────
@@ -261,6 +273,11 @@ public class TenantOnboardingService {
 
         if (claim != null) {
             joinRequests.completeAccepted(claim.request(), membership.getId(), req.getMoveInDateBs());
+        }
+
+        // CR-51: a meter skipped last month needs a reading where the newcomer's units start.
+        if (readingTasks != null) {
+            readingTasks.openForMoveIn(propertyId, membership.getId(), roomIds, req.getMoveInDateBs());
         }
 
         log.info("Tenant added — membership: {}, rooms: {}, members: {}, deposit: {}, advance: {}, opening: {}",

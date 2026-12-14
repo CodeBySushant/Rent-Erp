@@ -47,4 +47,9 @@ public interface JoinRequestRepository extends JpaRepository<JoinRequest, UUID> 
                       @Param("expired") JoinRequest.JoinRequestStatus expired,
                       @Param("now") java.time.Instant now,
                       @Param("cutoff") java.time.Instant cutoff);
+
+    /** Batch 36: decided requests of one tenant at one property since a time, newest first (cooldown). */
+    List<JoinRequest> findByTenantProfileIdAndPropertyIdAndStatusInAndRespondedAtAfterOrderByRespondedAtDesc(
+            UUID tenantProfileId, UUID propertyId, java.util.Collection<JoinRequestStatus> statuses,
+            java.time.Instant after);
 }
