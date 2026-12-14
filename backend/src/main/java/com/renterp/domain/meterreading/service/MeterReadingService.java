@@ -66,9 +66,12 @@ public class MeterReadingService {
     private final MeterReadingRepository readingRepository;
     private final MeterRepository meterRepository;
     private final com.renterp.domain.property.repository.PropertyRepository propertyRepository;
+    private final com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips;
 
     public MeterReadingService(MeterReadingRepository readingRepository, MeterRepository meterRepository,
-                               com.renterp.domain.property.repository.PropertyRepository propertyRepository) {
+                               com.renterp.domain.property.repository.PropertyRepository propertyRepository,
+                               com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips) {
+        this.skips = skips;
         this.readingRepository = readingRepository;
         this.meterRepository = meterRepository;
         this.propertyRepository = propertyRepository;
@@ -108,6 +111,8 @@ public class MeterReadingService {
                 throw new InvalidOperationException("READING_ALREADY_SUBMITTED",
                         "This month's reading for this meter has already been recorded. Correct it instead.");
             }
+            // Batch 36: a reading recorded after all takes the place of a skip.
+            skips.findByMeterIdAndPeriodCloseBs(meterId, to).ifPresent(skips::delete);
         }
 
         MeterReading pending = buildAndValidatePending(meter, request);

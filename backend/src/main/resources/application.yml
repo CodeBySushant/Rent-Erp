@@ -117,6 +117,7 @@ app:
 
   tenancy:
     join-request-ttl-hours: ${JOIN_REQUEST_TTL_HOURS:24}    # 24 h for the owner to answer (7 days before 13 Nov 2026)
+    join-reject-cooldown-minutes: ${JOIN_REJECT_COOLDOWN_MINUTES:30,120,480}   # wait after the 1st, 2nd, 3rd+ rejection by one property
 
   # ── Daily clean-up (M16) ──────────────────────────────────────────────────────
   housekeeping:

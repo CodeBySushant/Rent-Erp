@@ -46,10 +46,13 @@ public class ReadingReminderJob {
     private final TenantPropertyMembershipRepository memberships;
     private final RoomAssignmentRepository assignments;
     private final NotificationService notifier;
+    private final com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips;
 
     public ReadingReminderJob(EntityManager em, MeterRepository meters, MeterRoomCoverageRepository coverage,
                               MeterReadingRepository readings, TenantPropertyMembershipRepository memberships,
-                              RoomAssignmentRepository assignments, NotificationService notifier) {
+                              RoomAssignmentRepository assignments, NotificationService notifier,
+                              com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips) {
+        this.skips = skips;
         this.em = em;
         this.meters = meters;
         this.coverage = coverage;
@@ -95,6 +98,8 @@ public class ReadingReminderJob {
                 List<Meter> mine = tenantMeters.stream()
                         .filter(meter -> coverage.findActiveAsOf(meter.getId(), today).stream()
                                 .map(MeterRoomCoverage::getRoomId).anyMatch(rooms::contains))
+                        // Batch 36: no reminder for a meter the owner skipped this month.
+                        .filter(meter -> !skips.existsByMeterIdAndPeriodCloseBs(meter.getId(), w.close()))
                         .filter(meter -> opening || !readings.existsByMeterIdAndReadingTypeAndStatusInAndReadingDateBsBetween(
                                 meter.getId(), ReadingType.BILLING_RUN,
                                 List.of(ReadingStatus.PENDING, ReadingStatus.CONFIRMED), from, w.close()))

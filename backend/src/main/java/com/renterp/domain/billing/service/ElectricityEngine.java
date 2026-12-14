@@ -54,6 +54,7 @@ public class ElectricityEngine {
 
     private final MeterRepository meterRepository;
     private final MeterReadingRepository readingRepository;
+    private final com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips;
     private final MeterRoomCoverageRepository coverageRepository;
     private final TariffVersionRepository tariffRepository;
     private final com.renterp.domain.meter.repository.InfrastructureMeterScopeRepository scopeRepository;
@@ -62,7 +63,9 @@ public class ElectricityEngine {
                              MeterReadingRepository readingRepository,
                              MeterRoomCoverageRepository coverageRepository,
                              TariffVersionRepository tariffRepository,
-                             com.renterp.domain.meter.repository.InfrastructureMeterScopeRepository scopeRepository) {
+                             com.renterp.domain.meter.repository.InfrastructureMeterScopeRepository scopeRepository,
+                             com.renterp.domain.meterreading.repository.MeterReadingSkipRepository skips) {
+        this.skips = skips;
         this.scopeRepository = scopeRepository;
         this.meterRepository = meterRepository;
         this.readingRepository = readingRepository;
@@ -198,7 +201,9 @@ public class ElectricityEngine {
                 roomsPerMember.merge(roomToMembership.get(roomId), 1, Integer::sum);
             }
             List<Map.Entry<UUID, Integer>> payers = new ArrayList<>(roomsPerMember.entrySet());
-            String pending = hasReading ? null : "reading pending";
+            // Batch 36: a skipped month bills nothing here; the next reading covers both.
+            boolean skipped = !hasReading && skips.existsByMeterIdAndPeriodCloseBs(sub.getId(), toBs);
+            String pending = hasReading ? null : skipped ? "reading skipped this month" : "reading pending";
             if (payers.size() == 1) {
                 UUID mid = payers.get(0).getKey();
                 MemberInfo mi = memberById.get(mid);
@@ -231,7 +236,7 @@ public class ElectricityEngine {
                                     + payers.size() + " tenants", pending)));
                 }
             }
-            if (!hasReading) {
+            if (!hasReading && !skipped) {
                 // A room can be on several sub-meters: name the meter, and keep
                 // the notes of the tenant's other meters (they used to be overwritten).
                 for (Map.Entry<UUID, Integer> e : payers) {

@@ -29,3 +29,15 @@
 ## Notes
 
 The look-up limit is in memory (per backend instance); with several instances behind a load balancer it would need a shared store.
+
+
+## Batch 36 (2026-12-14): cooldown after a rejection
+
+After the owner rejects a join request, the tenant waits before asking the same
+property again: 30 minutes after the first rejection, 2 hours after the second,
+8 hours after the third and later (`app.tenancy.join-reject-cooldown-minutes`,
+default `30,120,480`). Rejections count since the tenant's last acceptance at that
+property, within 30 days. A withdrawn or expired request starts no wait, and other
+properties are not affected. Asking too early: `429 JOIN_COOLDOWN` "The owner
+declined your last request. You can ask again in 1 h 45 min." Block tenant is
+still the permanent stop. Tests: `JoinCooldownTest`.

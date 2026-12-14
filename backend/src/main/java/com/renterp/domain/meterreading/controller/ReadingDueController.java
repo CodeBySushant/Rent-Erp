@@ -46,4 +46,17 @@ public class ReadingDueController {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Reading submitted", service.submitOwn(meterId, req)));
     }
+
+    // ── Batch 36: skip this month's reading of a meter (owner) ─────────────────
+    @PostMapping("/api/v1/meters/{meterId}/skip-month")
+    public ResponseEntity<ApiResponse<ReadingDueResponse>> skip(@PathVariable UUID meterId) {
+        access.meter(meterId, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Reading skipped this month", service.skip(meterId)));
+    }
+
+    @DeleteMapping("/api/v1/meters/{meterId}/skip-month")
+    public ResponseEntity<ApiResponse<ReadingDueResponse>> unskip(@PathVariable UUID meterId) {
+        access.meter(meterId, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Skip taken back", service.unskip(meterId)));
+    }
 }
