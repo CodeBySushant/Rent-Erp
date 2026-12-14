@@ -13,10 +13,12 @@ import java.util.UUID;
  * @param lastValue     the meter's latest confirmed reading (the old start point)
  * @param readingValue  the submitted reading, while LOCKED
  * @param photoUrl      the tenant's meter photo, while LOCKED
+ * @param rejectReason  batch 37: why the owner rejected the last reading (until a new one is sent)
  */
 public record ReadingTaskResponse(UUID id, String kind, String status, UUID propertyId, String propertyName,
                                   UUID meterId, String meterLabel, List<String> rooms,
                                   UUID membershipId, String tenantName, String moveInBs, String expiresOnBs,
                                   BigDecimal lastValue, String lastDateBs,
-                                  UUID readingId, BigDecimal readingValue, String photoUrl) {
+                                  UUID readingId, BigDecimal readingValue, String photoUrl,
+                                  String rejectReason) {
 }

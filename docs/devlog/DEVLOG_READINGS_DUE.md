@@ -64,3 +64,37 @@ been confirmed since (CR-59), a `reading_tasks` row (`MOVE_IN_SKIPPED`) opens.
 Tests: `ReadingTaskServiceTest` (no task when read last cycle, task and its expiry,
 a reading since the skip means no task, replace, a sent reading is not replaced,
 other rooms, expiry job, expiry dates).
+
+## Batch 37 (V44, 2026-12-15): Reject with a reason, and empty meters
+
+**Reject a tenant's monthly reading.** `POST /api/v1/readings/{id}/reject {reason}`
+(owner, required reason up to 300 characters) replaces deleting a tenant's
+waiting reading without a word. Only a PENDING `BILLING_RUN` reading
+(`NOT_A_MONTHLY_READING`, `READING_NOT_PENDING` otherwise).
+* The reading still leaves the chain (the chain only holds PENDING and
+  CONFIRMED rows), so the tenant can send a new one this period.
+* `meter_reading_rejections` keeps the value, date, photo, who sent it, the
+  reason and who rejected it, for the period (`period_close_bs`).
+* The tenant gets a `READING_REJECTED` notification with the reason.
+* `readings/due` and `me/meters` carry `rejectedReason` and `rejectedValue`
+  while nothing waits for that meter this period, so the tenant's Reading
+  Centre shows why and asks for a new reading.
+* The owner's own unconfirmed entry can still be discarded (`DELETE /readings/{id}`).
+* The skipped-meter task's `/reject` takes the same optional `{reason}`; it is
+  kept on the task (`reading_tasks.reject_reason`, cleared when a new reading
+  is sent) and returned as `rejectReason`.
+
+**Empty meters.** A tenant-read meter that no current tenant can read: for a
+shared meter none of its rooms has a tenant; for a designated meter its tenant
+has left. LANDLORD_ONLY and main/infrastructure meters are never marked, since the
+owner reads those anyway.
+* `readings/due` marks it `vacant: true`; the app labels it "No tenant · you read it".
+* On the day the reading window opens and on the bill date, the owner gets one
+  `READING_DUE` notice for the empty meters still without a reading this period
+  (not skipped, with a first reading).
+* Their units are measured like any other month; billing already gives empty
+  days to the owner.
+
+Tests: `ReadingRejectTest` (reason kept, reading removed, tenant told; confirmed
+and non-monthly readings refused; owner's own reading without a notice; empty
+meter rules).

@@ -80,6 +80,7 @@ public class Notification extends BaseAuditEntity {
         PAYMENT_REJECTED("Payment rejected"),
         READING_SUBMITTED("Meter reading submitted"),
         READING_DUE("Meter reading due"),
+        READING_REJECTED("Meter reading rejected"),
         REQUEST_CREATED("New request"),
         REQUEST_DECIDED("Request updated"),
         JOIN_REQUESTED("New join request"),

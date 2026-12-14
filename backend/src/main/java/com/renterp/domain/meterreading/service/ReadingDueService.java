@@ -26,6 +26,9 @@ import com.renterp.domain.meterreading.entity.MeterReading.ReadingType;
 import com.renterp.domain.meterreading.repository.MeterReadingRepository;
 import com.renterp.domain.meterreading.repository.MeterReadingSkipRepository;
 import com.renterp.domain.meterreading.entity.MeterReadingSkip;
+import com.renterp.domain.meterreading.dto.RejectReadingRequest;
+import com.renterp.domain.meterreading.entity.MeterReadingRejection;
+import com.renterp.domain.meterreading.repository.MeterReadingRejectionRepository;
 import com.renterp.domain.structure.entity.Room;
 import com.renterp.domain.structure.repository.RoomRepository;
 import com.renterp.domain.tenancy.entity.RoomAssignment;
@@ -72,14 +75,16 @@ public class ReadingDueService {
     private final com.renterp.domain.property.repository.PropertyRepository properties;
     private final com.renterp.domain.file.service.FileService fileService;
     private final MeterReadingSkipRepository skips;
+    private final MeterReadingRejectionRepository rejections;
 
-    public ReadingDueService(MeterReadingSkipRepository skips, AccessGuard guard, MeterRepository meters, MeterRoomCoverageRepository coverage,
+    public ReadingDueService(MeterReadingRejectionRepository rejections, MeterReadingSkipRepository skips, AccessGuard guard, MeterRepository meters, MeterRoomCoverageRepository coverage,
                              MeterReadingRepository readings, MeterReadingService readingService,
                              RoomRepository rooms, TenantProfileRepository profiles,
                              TenantPropertyMembershipRepository memberships, RoomAssignmentRepository assignments,
                              StoredFileRepository files, EntityManager em, NotificationService notifier,
                              com.renterp.domain.property.repository.PropertyRepository properties,
                              com.renterp.domain.file.service.FileService fileService) {
+        this.rejections = rejections;
         this.skips = skips;
         this.properties = properties;
         this.fileService = fileService;
@@ -101,8 +106,10 @@ public class ReadingDueService {
     @Transactional(readOnly = true)
     public List<ReadingDueResponse> dueForProperty(UUID propertyId) {
         Window w = window(propertyId);
+        Set<UUID> occupied = occupiedRooms(propertyId);
+        Set<UUID> tenants = activeProfiles(propertyId);
         return activeMeters(propertyId).stream()
-                .map(m -> row(m, w, true, null))
+                .map(m -> row(m, w, true, null, isVacant(m, occupied, tenants)))
                 .toList();
     }
 
@@ -137,7 +144,7 @@ public class ReadingDueService {
                 if (reason == null) {
                     reason = w.notOpenReason();
                 }
-                out.add(row(meter, w, reason == null, reason));
+                out.add(row(meter, w, reason == null, reason, false));
             }
         }
         return out;
@@ -241,7 +248,7 @@ public class ReadingDueService {
                     .skippedBy(user.userId())
                     .build());
         }
-        return row(meter, w, true, null);
+        return row(meter, w, true, null, false);
     }
 
     /** Owner takes a skip back (while this period's reading is still missing). */
@@ -252,11 +259,95 @@ public class ReadingDueService {
         Window w = window(meter.getPropertyId());
         skips.findByMeterIdAndPeriodCloseBs(meterId, w.close()).ifPresent(skips::delete);
         skips.flush();
-        return row(meter, w, true, null);
+        return row(meter, w, true, null, false);
     }
 
     private boolean skipped(UUID meterId, Window w) {
         return skips.existsByMeterIdAndPeriodCloseBs(meterId, w.close());
+    }
+
+    // ── Batch 37: Reject a tenant's monthly reading, with a reason ─────────
+
+    /**
+     * Owner rejects a reading that waits for confirmation. The reading leaves
+     * the chain (so the tenant can send a new one this period) and the reason
+     * is kept and shown to the tenant, who is told about it.
+     */
+    @Transactional
+    public ReadingDueResponse reject(UUID readingId, RejectReadingRequest req) {
+        AuthUser user = guard.requireUser();
+        MeterReading r = readings.findById(readingId)
+                .orElseThrow(() -> ApiException.notFound("READING_NOT_FOUND", "Reading not found."));
+        if (r.getReadingType() != ReadingType.BILLING_RUN) {
+            throw ApiException.badRequest("NOT_A_MONTHLY_READING", "Only a monthly reading can be rejected here.");
+        }
+        if (r.getStatus() != ReadingStatus.PENDING) {
+            throw ApiException.conflict("READING_NOT_PENDING",
+                    "Only a reading that waits for confirmation can be rejected. Correct a confirmed one instead.");
+        }
+        Meter meter = meters.findById(r.getMeterId())
+                .orElseThrow(() -> ApiException.notFound("METER_NOT_FOUND", "Meter not found."));
+        String reason = req.getReason().trim();
+        int billingDay = properties.findById(meter.getPropertyId()).map(p -> (int) p.getBillingDay()).orElse(1);
+        String close = BsCalendar.readingWindowOf(r.getReadingDateBs(), billingDay)[1];
+        rejections.save(MeterReadingRejection.builder()
+                .meterId(meter.getId())
+                .propertyId(meter.getPropertyId())
+                .periodCloseBs(close)
+                .readingValue(r.getReadingValue())
+                .readingDateBs(r.getReadingDateBs())
+                .photoUrl(r.getPhotoUrl())
+                .submittedBy(r.getSubmittedBy())
+                .reason(reason)
+                .rejectedBy(user.userId())
+                .build());
+        UUID submitter = r.getSubmittedBy();
+        readingService.discardPendingReading(readingId);
+        readings.flush();
+        if (submitter != null) {
+            profiles.findByUserId(submitter).ifPresent(p -> notifier.toProfile(p.getId(), meter.getPropertyId(),
+                    Notification.Type.READING_REJECTED,
+                    meter.getLabel() + " · " + reason + " · send it again", "METER", meter.getId()));
+        }
+        Window w = window(meter.getPropertyId());
+        return row(meter, w, true, null,
+                isVacant(meter, occupiedRooms(meter.getPropertyId()), activeProfiles(meter.getPropertyId())));
+    }
+
+    // ── Batch 37: empty meters ─────────────────────────────────────────────
+
+    /**
+     * A tenant-read meter that no current tenant can read: none of its rooms
+     * has a tenant and its designated tenant (if any) has left. The owner reads
+     * it themselves (MTR: readings for vacant rooms), so its units are measured.
+     */
+    static boolean isVacant(Meter m, Set<UUID> occupiedRooms, Set<UUID> activeProfiles, Set<UUID> meterRooms) {
+        if (m.getMeterType() != MeterType.TENANT_SUPPLY
+                || m.getReadingResponsibility() == ReadingResponsibility.LANDLORD_ONLY) {
+            return false;
+        }
+        if (m.getReadingResponsibility() == ReadingResponsibility.DESIGNATED_TENANT) {
+            return m.getDesignatedTenantId() == null || !activeProfiles.contains(m.getDesignatedTenantId());
+        }
+        return meterRooms.stream().noneMatch(occupiedRooms::contains);
+    }
+
+    private boolean isVacant(Meter m, Set<UUID> occupiedRooms, Set<UUID> activeProfiles) {
+        return isVacant(m, occupiedRooms, activeProfiles, coveredRooms(m.getId()));
+    }
+
+    /** Rooms with a current tenant at the property. */
+    Set<UUID> occupiedRooms(UUID propertyId) {
+        Set<UUID> out = new HashSet<>();
+        for (TenantPropertyMembership m : memberships.findByPropertyIdAndStatus(propertyId, MembershipStatus.ACTIVE)) {
+            out.addAll(currentRooms(m.getId()));
+        }
+        return out;
+    }
+
+    private Set<UUID> activeProfiles(UUID propertyId) {
+        return memberships.findByPropertyIdAndStatus(propertyId, MembershipStatus.ACTIVE).stream()
+                .map(TenantPropertyMembership::getTenantProfileId).collect(Collectors.toSet());
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
@@ -306,7 +397,7 @@ public class ReadingDueService {
         };
     }
 
-    private ReadingDueResponse row(Meter m, Window w, boolean canSubmit, String reason) {
+    private ReadingDueResponse row(Meter m, Window w, boolean canSubmit, String reason, boolean vacant) {
         Optional<MeterReading> last = readings.findLatestConfirmed(m.getId());
         Optional<MeterReading> now = thisMonth(m.getId(), w.openAfter());
         List<String> roomNames = rooms.findAllById(coveredRooms(m.getId())).stream()
@@ -315,6 +406,10 @@ public class ReadingDueService {
                 && profiles.findByUserId(r.getSubmittedBy()).isPresent()).orElse(false);
         boolean open = now.isEmpty();
         boolean skippedNow = open && skipped(m.getId(), w);
+        // Batch 37: while nothing is waiting, the latest rejection of this period.
+        Optional<MeterReadingRejection> rejected = open && !skippedNow
+                ? rejections.findFirstByMeterIdAndPeriodCloseBsOrderByCreatedAtDesc(m.getId(), w.close())
+                : Optional.empty();
         return new ReadingDueResponse(m.getId(), m.getPropertyId(), m.getLabel(), m.getSerialNumber(),
                 m.getMeterType().name(), m.getMeterPurpose().name(), m.getReadingResponsibility().name(), roomNames,
                 last.map(MeterReading::getReadingValue).orElse(null),
@@ -327,7 +422,10 @@ public class ReadingDueService {
                 canSubmit && open && !skippedNow,
                 !canSubmit ? reason : (skippedNow ? SKIPPED_REASON
                         : open ? null : "This month's reading has already been submitted."),
-                w.opens(), w.close());
+                w.opens(), w.close(),
+                rejected.map(MeterReadingRejection::getReason).orElse(null),
+                rejected.map(MeterReadingRejection::getReadingValue).orElse(null),
+                vacant);
     }
 
     /** The meter's BILLING_RUN reading (pending or confirmed) of this reading period, if any. */

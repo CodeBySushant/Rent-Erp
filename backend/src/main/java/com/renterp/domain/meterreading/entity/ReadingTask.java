@@ -87,4 +87,8 @@ public class ReadingTask extends BaseAuditEntity {
 
     @Column(name = "closed_at")
     private Instant closedAt;
+
+    /** Batch 37: why the owner rejected the last reading; cleared when a new one is sent. */
+    @Column(name = "reject_reason", length = 300)
+    private String rejectReason;
 }

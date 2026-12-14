@@ -30,6 +30,8 @@ final class NotificationText {
                     "मिटर रिडिङ पेस गरियो"}),
             Map.entry(Type.READING_DUE, new String[]{"Meter reading due", "मीटर रीडिंग जमा करने का समय",
                     "मिटर रिडिङ पेस गर्ने समय"}),
+            Map.entry(Type.READING_REJECTED, new String[]{"Meter reading rejected", "मीटर रीडिंग अस्वीकार की गई",
+                    "मिटर रिडिङ अस्वीकार गरियो"}),
             Map.entry(Type.REQUEST_CREATED, new String[]{"New request", "नया अनुरोध", "नयाँ अनुरोध"}),
             Map.entry(Type.REQUEST_DECIDED, new String[]{"Request updated", "अनुरोध अपडेट हुआ", "अनुरोध अद्यावधिक भयो"}),
             Map.entry(Type.JOIN_REQUESTED, new String[]{"New join request", "जुड़ने का नया अनुरोध", "सामेल हुने नयाँ अनुरोध"}),

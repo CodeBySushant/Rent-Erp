@@ -34,6 +34,9 @@ import java.util.stream.Collectors;
  * Batch 30: reminds tenants to submit their meter reading - on the day the
  * reading window opens ({@value BsCalendar#READING_WINDOW_DAYS} days before the
  * bill date) and, to those who have not yet, on the bill date itself.
+ *
+ * Batch 37: on the same days the owner is reminded of the empty meters (no
+ * current tenant can read them) that still need their reading this period.
  */
 @Slf4j
 @Component
@@ -92,7 +95,9 @@ public class ReadingReminderJob {
                 continue;
             }
             String from = BsCalendar.addDays(w.openAfter(), 1);
-            for (TenantPropertyMembership m : memberships.findByPropertyIdAndStatus(p.getId(), MembershipStatus.ACTIVE)) {
+            List<TenantPropertyMembership> active = memberships.findByPropertyIdAndStatus(p.getId(), MembershipStatus.ACTIVE);
+            sent += remindOwnerOfEmptyMeters(p, tenantMeters, active, w, from, today, opening);
+            for (TenantPropertyMembership m : active) {
                 Set<UUID> rooms = assignments.findByMembershipIdAndEffectiveToBsIsNull(m.getId()).stream()
                         .map(RoomAssignment::getRoomId).collect(Collectors.toSet());
                 List<Meter> mine = tenantMeters.stream()
@@ -115,5 +120,33 @@ public class ReadingReminderJob {
             }
         }
         return sent;
+    }
+
+    /** Batch 37: one reminder to the owner when empty meters still need a reading. */
+    private int remindOwnerOfEmptyMeters(Property p, List<Meter> tenantMeters, List<TenantPropertyMembership> active,
+                                         ReadingDueService.Window w, String from, String today, boolean opening) {
+        Set<UUID> occupied = active.stream()
+                .flatMap(m -> assignments.findByMembershipIdAndEffectiveToBsIsNull(m.getId()).stream())
+                .map(RoomAssignment::getRoomId).collect(Collectors.toSet());
+        Set<UUID> profiles = active.stream().map(TenantPropertyMembership::getTenantProfileId)
+                .collect(Collectors.toSet());
+        List<Meter> empty = tenantMeters.stream()
+                .filter(meter -> ReadingDueService.isVacant(meter, occupied, profiles,
+                        coverage.findActiveAsOf(meter.getId(), today).stream()
+                                .map(MeterRoomCoverage::getRoomId).collect(Collectors.toSet())))
+                .filter(meter -> readings.findLatestConfirmed(meter.getId()).isPresent())
+                .filter(meter -> !skips.existsByMeterIdAndPeriodCloseBs(meter.getId(), w.close()))
+                .filter(meter -> !readings.existsByMeterIdAndReadingTypeAndStatusInAndReadingDateBsBetween(
+                        meter.getId(), ReadingType.BILLING_RUN,
+                        List.of(ReadingStatus.PENDING, ReadingStatus.CONFIRMED), from, w.close()))
+                .toList();
+        if (empty.isEmpty()) {
+            return 0;
+        }
+        String which = empty.size() == 1 ? empty.get(0).getLabel() + " has no tenant"
+                : empty.size() + " meters have no tenant";
+        String body = which + " · " + (opening ? "read it by " + w.close() : "today is the last day to read it");
+        notifier.toPropertyStaff(p.getId(), Notification.Type.READING_DUE, body, "METER", empty.get(0).getId());
+        return 1;
     }
 }

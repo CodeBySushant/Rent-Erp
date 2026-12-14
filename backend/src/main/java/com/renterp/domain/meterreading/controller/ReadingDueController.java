@@ -4,6 +4,7 @@ import com.renterp.common.response.ApiResponse;
 import com.renterp.domain.auth.security.ResourceAccess;
 import com.renterp.domain.meterreading.dto.MeterReadingResponse;
 import com.renterp.domain.meterreading.dto.ReadingDueResponse;
+import com.renterp.domain.meterreading.dto.RejectReadingRequest;
 import com.renterp.domain.meterreading.dto.TenantReadingRequest;
 import com.renterp.domain.meterreading.service.ReadingDueService;
 import jakarta.validation.Valid;
@@ -45,6 +46,14 @@ public class ReadingDueController {
                                                                     @Valid @RequestBody TenantReadingRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Reading submitted", service.submitOwn(meterId, req)));
+    }
+
+    // ── Batch 37: reject a tenant's reading with a reason (owner) ──────────────
+    @PostMapping("/api/v1/readings/{id}/reject")
+    public ResponseEntity<ApiResponse<ReadingDueResponse>> reject(@PathVariable UUID id,
+                                                                  @Valid @RequestBody RejectReadingRequest req) {
+        access.reading(id, ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Reading rejected", service.reject(id, req)));
     }
 
     // ── Batch 36: skip this month's reading of a meter (owner) ─────────────────
