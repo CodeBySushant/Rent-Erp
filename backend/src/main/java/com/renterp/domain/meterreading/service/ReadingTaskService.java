@@ -282,6 +282,7 @@ public class ReadingTaskService {
         }
         MeterReadingResponse saved = readingService.submitReading(t.getMeterId(), s);
         t.setReadingId(saved.getId());
+        t.setRejectReason(null);
         if (byTenant) {
             readings.findById(saved.getId()).ifPresent(r -> {
                 r.setSubmittedBy(user.userId());
@@ -319,6 +320,14 @@ public class ReadingTaskService {
     /** Owner rejects the tenant's reading: the task opens again for a new one (CR-42). */
     @Transactional
     public ReadingTaskResponse reject(UUID taskId) {
+        return reject(taskId, null);
+    }
+
+    /** Batch 37: with the owner's reason, kept on the task and sent to the tenant. */
+    @Transactional
+    public ReadingTaskResponse reject(UUID taskId, String reason) {
+        String why = reason == null || reason.isBlank() ? null
+                : reason.trim().substring(0, Math.min(300, reason.trim().length()));
         ReadingTask t = lockLive(taskId);
         access.meter(t.getMeterId(), ResourceAccess.Level.WRITE);
         if (t.getStatus() != Status.LOCKED || t.getReadingId() == null) {
@@ -326,12 +335,14 @@ public class ReadingTaskService {
         }
         readingService.discardPendingReading(t.getReadingId());
         t.setReadingId(null);
+        t.setRejectReason(why);
         t.setStatus(BsCalendar.today().compareTo(t.getExpiresOnBs()) >= 0 ? Status.EXPIRED : Status.OPEN);
         if (t.getStatus() == Status.EXPIRED) {
             t.setClosedAt(Instant.now());
         }
-        notifier.toTenant(t.getMembershipId(), Notification.Type.READING_DUE,
-                "Meter reading rejected · send it again", "READING_TASK", t.getId());
+        notifier.toTenant(t.getMembershipId(), Notification.Type.READING_REJECTED,
+                why == null ? "Meter reading rejected · send it again" : why + " · send it again",
+                "READING_TASK", t.getId());
         log.info("Skipped-meter reading rejected - task: {}, now: {}", t.getId(), t.getStatus());
         return response(tasks.save(t));
     }
@@ -447,6 +458,7 @@ public class ReadingTaskService {
                 last.isEmpty() ? null : last.get(0).getReadingValue(),
                 last.isEmpty() ? null : last.get(0).getReadingDateBs(),
                 t.getReadingId(), pending.map(MeterReading::getReadingValue).orElse(null),
-                pending.map(MeterReading::getPhotoUrl).orElse(null));
+                pending.map(MeterReading::getPhotoUrl).orElse(null),
+                t.getRejectReason());
     }
 }

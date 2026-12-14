@@ -55,8 +55,12 @@ public class ReadingTaskController {
         return ResponseEntity.ok(ApiResponse.success("Reading approved", service.approve(id)));
     }
 
+    /** Batch 37: the reason is optional here, so older apps that send none still work. */
     @PostMapping("/api/v1/reading-tasks/{id}/reject")
-    public ResponseEntity<ApiResponse<ReadingTaskResponse>> reject(@PathVariable UUID id) {
-        return ResponseEntity.ok(ApiResponse.success("Reading rejected", service.reject(id)));
+    public ResponseEntity<ApiResponse<ReadingTaskResponse>> reject(
+            @PathVariable UUID id,
+            @RequestBody(required = false) com.renterp.domain.meterreading.dto.RejectReadingRequest req) {
+        String reason = req == null ? null : req.getReason();
+        return ResponseEntity.ok(ApiResponse.success("Reading rejected", service.reject(id, reason)));
     }
 }

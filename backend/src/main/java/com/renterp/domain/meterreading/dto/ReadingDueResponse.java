@@ -14,6 +14,9 @@ import java.util.UUID;
  * @param reason      why not, when {@code canSubmit} is false
  * @param windowOpensBs  batch 30: first day tenants may submit this period's reading
  * @param windowClosesBs batch 30: the bill date - the last day of this period's readings
+ * @param rejectedReason batch 37: while nothing waits, why the owner rejected this period's last reading
+ * @param rejectedValue  batch 37: the value that was rejected
+ * @param vacant         batch 37 (owner view): no current tenant can read this meter, so the owner reads it
  */
 public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, String serialNumber, String meterType,
                                  String meterPurpose, String responsibility, List<String> rooms,
@@ -21,5 +24,6 @@ public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, St
                                  String thisMonth, UUID thisMonthReadingId, BigDecimal thisMonthValue,
                                  String thisMonthPhotoUrl, boolean submittedByTenant,
                                  boolean canSubmit, String reason,
-                                 String windowOpensBs, String windowClosesBs) {
+                                 String windowOpensBs, String windowClosesBs,
+                                 String rejectedReason, BigDecimal rejectedValue, boolean vacant) {
 }
