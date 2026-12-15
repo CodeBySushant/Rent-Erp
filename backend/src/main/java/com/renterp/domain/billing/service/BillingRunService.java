@@ -161,7 +161,8 @@ public class BillingRunService {
     // Internal per-membership working record while building the run.
     record BillContext(TenantPropertyMembership membership, String occStart, String occEnd,
                        int daysOccupied, int startDay, int endDay, BigDecimal rent,
-                       int roomWeight, List<UUID> roomIds, BigDecimal splitWeight, boolean finalBill) {}
+                       int roomWeight, List<UUID> roomIds, BigDecimal splitWeight, boolean finalBill,
+                       BigDecimal periodRent, String rentNote) {}
 
     // ── Generate ─────────────────────────────────────────────────────────────
 
@@ -385,9 +386,13 @@ public class BillingRunService {
             List<BillLineItem> items = new ArrayList<>();
 
             // Rent (prorated by occupancy).
-            BigDecimal rentAmt = BillingMath.prorate(ctx.rent(), ctx.daysOccupied(), daysInPeriod);
+            // Batch 39 (CR-46): rent per room for the days in it, so a room change
+            // bills the old rent up to the move date and the new rent from it.
+            BigDecimal rentAmt = ctx.periodRent() != null ? ctx.periodRent()
+                    : BillingMath.prorate(ctx.rent(), ctx.daysOccupied(), daysInPeriod);
             items.add(new BillLineItem("Rent", "RENT", null, null, rentAmt,
-                    prorated ? "prorated " + ctx.daysOccupied() + "/" + daysInPeriod + " days" : null));
+                    ctx.rentNote() != null ? ctx.rentNote()
+                            : prorated ? "prorated " + ctx.daysOccupied() + "/" + daysInPeriod + " days" : null));
 
             // Electricity.
             BigDecimal elecAmt = switch (elecMode) {
@@ -677,10 +682,60 @@ public class BillingRunService {
                     yield req.getCustomWeights().get(m.getId());
                 }
             };
+            PeriodRent pr = periodRent(assignmentRepository.findByMembershipIdOrderByEffectiveFromBsAsc(m.getId()),
+                    occStart, occEnd, daysInPeriod);
             billable.add(new BillContext(m, occStart, occEnd, daysOcc, startDay, endDay,
-                    rent, assignments.size(), roomIds, weight, finalBill));
+                    rent, assignments.size(), roomIds, weight, finalBill, pr.amount(), pr.note()));
         }
         return billable;
+    }
+
+    /** Batch 39: the period's rent over the tenancy's rooms, and a note when rooms changed in it. */
+    record PeriodRent(BigDecimal amount, String note) {}
+
+    /**
+     * Rent for {@code [occStart, occEnd]}: each room assignment's monthly rent
+     * for its own days in it, prorated over the period. An assignment closed
+     * on the day another of the same tenancy starts (a room change, CR-46)
+     * ends the day before, so the move day is billed once, at the new rent.
+     * A move-out's closing date stays a day of the old room. Null when the
+     * tenancy has no assignment record (the caller then uses the open rooms).
+     */
+    static PeriodRent periodRent(List<RoomAssignment> all, String occStart, String occEnd, int daysInPeriod) {
+        if (all == null || all.isEmpty()) {
+            return new PeriodRent(null, null);
+        }
+        java.util.Set<String> starts = new java.util.HashSet<>();
+        for (RoomAssignment a : all) starts.add(a.getEffectiveFromBs());
+        BigDecimal total = BigDecimal.ZERO;
+        java.util.Map<BigDecimal, Integer> daysByRent = new java.util.LinkedHashMap<>();
+        boolean changed = false;
+        for (RoomAssignment a : all) {
+            if (a.getMonthlyRent() == null) continue;
+            String last = a.getEffectiveToBs();
+            if (last != null && starts.contains(last) && !last.equals(a.getEffectiveFromBs())) {
+                last = BsCalendar.addDays(last, -1);
+            }
+            String from = a.getEffectiveFromBs().compareTo(occStart) > 0 ? a.getEffectiveFromBs() : occStart;
+            String to = last == null || last.compareTo(occEnd) > 0 ? occEnd : last;
+            if (from.compareTo(to) > 0) continue;
+            int days = (int) BsCalendar.inclusiveDays(from, to);
+            if (from.compareTo(occStart) > 0 || to.compareTo(occEnd) < 0) changed = true;
+            total = total.add(BillingMath.prorate(a.getMonthlyRent(), days, daysInPeriod));
+            daysByRent.merge(a.getMonthlyRent(), days, Integer::sum);
+        }
+        if (!changed) {
+            return new PeriodRent(total.setScale(2, RoundingMode.HALF_UP), null);
+        }
+        StringBuilder note = new StringBuilder("rooms changed: ");
+        boolean first = true;
+        for (java.util.Map.Entry<BigDecimal, Integer> e : daysByRent.entrySet()) {
+            if (!first) note.append(" + ");
+            note.append(e.getKey().stripTrailingZeros().toPlainString()).append(" x ").append(e.getValue())
+                    .append("/").append(daysInPeriod).append(" days");
+            first = false;
+        }
+        return new PeriodRent(total.setScale(2, RoundingMode.HALF_UP), note.toString());
     }
 
     /**

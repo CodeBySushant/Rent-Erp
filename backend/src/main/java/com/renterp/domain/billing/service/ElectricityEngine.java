@@ -42,9 +42,11 @@ import java.util.UUID;
  * confirmed, consumption-bearing readings in that window (deltas already handle rollover per
  * reading — M1).
  *
- * <p>Payer resolution: a sub-meter's rooms as of the period end (M9 coverage-as-of-date) map
- * to billable memberships via {@code roomToMembership}. A covered room with no billable
- * tenant (vacant — M14) is never billed; its units still count toward the overage total.
+ * <p>Payer resolution (batch 39, CR-61): every confirmed reading cuts a sub-meter into
+ * stretches; each stretch is split day by day among the tenancies that lived in the meter's
+ * rooms then (room assignments, so a room change or a move-out mid-month counts), see
+ * {@link StretchAllocator}. A stretch nobody lived in is billed to nobody (M14); a leaver's
+ * part was billed on their settlement bill. Units still count toward the overage total.
  */
 @Service
 public class ElectricityEngine {
@@ -79,6 +81,26 @@ public class ElectricityEngine {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setMoveOutMeters(com.renterp.domain.moveout.repository.MoveOutMeterRepository moveOutMeters) {
         this.moveOutMeters = moveOutMeters;
+    }
+
+    /** Batch 39: who lived in which room when (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.tenancy.repository.RoomAssignmentRepository assignments;
+    private com.renterp.domain.meterreading.repository.ReadingTaskRepository readingTasks;
+    private com.renterp.domain.moveout.repository.MoveOutRepository moveOuts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAssignments(com.renterp.domain.tenancy.repository.RoomAssignmentRepository assignments) {
+        this.assignments = assignments;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReadingTasks(com.renterp.domain.meterreading.repository.ReadingTaskRepository readingTasks) {
+        this.readingTasks = readingTasks;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMoveOuts(com.renterp.domain.moveout.repository.MoveOutRepository moveOuts) {
+        this.moveOuts = moveOuts;
     }
 
     /** Full NEA reconciliation snapshot for a BLENDED_RATE run (null for FLAT_RATE). */
@@ -182,90 +204,46 @@ public class ElectricityEngine {
         BigDecimal subUnitsTotal = BigDecimal.ZERO;
 
         for (Meter sub : subs) {
-            BigDecimal units = unitsInWindow(sub.getId(), fromBs, toBs);
+            List<MeterReading> inWindow = readingRepository.findConsumptionInWindow(sub.getId(), fromBs, toBs);
+            BigDecimal units = inWindow.stream().map(MeterReading::getConsumption)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
             subUnitsTotal = subUnitsTotal.add(units);
-
-            // Rooms this meter served as of the period end (M9), mapped to billable tenants.
-            List<UUID> payerRooms = new ArrayList<>();
-            for (MeterRoomCoverage cov : coverageRepository.findActiveAsOf(sub.getId(), asOfBs)) {
-                if (roomToMembership.containsKey(cov.getRoomId())) {
-                    payerRooms.add(cov.getRoomId());
-                }
-            }
-
-            boolean hasReading = readingRepository
-                    .findConsumptionInWindow(sub.getId(), fromBs, toBs).size() > 0;
-            if (payerRooms.isEmpty()) {
-                // Vacant/landlord meter — counted in overage total, billed to nobody (M14).
-                continue;
-            }
-
-            // Batch 38: a tenant who left in this window settled their part on the
-            // settlement bill; the stayers pay only the rest (CR-61, MR-010).
-            String leaverNote = null;
-            if (moveOutMeters != null) {
-                List<com.renterp.domain.moveout.entity.MoveOutMeter> closed =
-                        moveOutMeters.findClosedInWindow(sub.getId(), fromBs, toBs);
-                if (!closed.isEmpty()) {
-                    java.util.Set<UUID> payerIds = new java.util.HashSet<>();
-                    for (UUID roomId : payerRooms) payerIds.add(roomToMembership.get(roomId));
-                    BigDecimal before = units;
-                    units = stayersUnits(units, closed, fromBs, toBs, payerIds, memberById);
-                    leaverNote = "after the leaver's part (" + before.subtract(units).stripTrailingZeros()
-                            .toPlainString() + " units)";
-                }
-            }
-
-            BigDecimal amount = round(units.multiply(rate), method);
-
-            // One membership commonly; if a meter spans rooms of several tenants, split by
-            // covered-room count and reconcile the paisa to the highest share.
-            Map<UUID, Integer> roomsPerMember = new HashMap<>();
-            for (UUID roomId : payerRooms) {
-                roomsPerMember.merge(roomToMembership.get(roomId), 1, Integer::sum);
-            }
-            List<Map.Entry<UUID, Integer>> payers = new ArrayList<>(roomsPerMember.entrySet());
+            boolean hasReading = !inWindow.isEmpty();
             // Batch 36: a skipped month bills nothing here; the next reading covers both.
             boolean skipped = !hasReading && skips.existsByMeterIdAndPeriodCloseBs(sub.getId(), toBs);
-            String pending = hasReading ? leaverNote : skipped ? "reading skipped this month" : "reading pending";
-            if (payers.size() == 1) {
-                UUID mid = payers.get(0).getKey();
-                MemberInfo mi = memberById.get(mid);
-                BigDecimal own = units;
-                String joinNote = null;
-                if (mi != null && mi.startDay() > 0) {
-                    // M1: the tenant moved in during this period - bill only their own use.
-                    JoinUnits ju = unitsSinceMoveIn(sub.getId(), fromBs, toBs, mi, daysInPeriod, units);
-                    amount = round(ju.units().multiply(rate), method);
-                    addNote(noteByMembership, mid, ju.note());
-                    own = ju.units();
-                    joinNote = ju.note();
-                }
-                addAmount(amountByMembership, mid, amount);
-                addPart(parts, mid, new ElecPart(sub.getLabel(), own, rate, amount, joinNotes(joinNote, pending)));
-            } else {
-                // Several tenancies on one meter: by covered rooms x days present (M1).
-                List<BigDecimal> weights = payers.stream()
-                        .map(e -> {
-                            MemberInfo mi = memberById.get(e.getKey());
-                            int days = mi == null ? daysInPeriod : mi.daysOccupied();
-                            return BigDecimal.valueOf((long) e.getValue() * days);
-                        }).toList();
-                BillingMath.SplitResult sr = BillingMath.split(amount, weights, method,
-                        property.getRoundingRemainderTo());
-                for (int i = 0; i < payers.size(); i++) {
-                    addAmount(amountByMembership, payers.get(i).getKey(), sr.shares().get(i));
-                    addPart(parts, payers.get(i).getKey(), new ElecPart(sub.getLabel(), null, rate, sr.shares().get(i),
-                            joinNotes("shared: " + units.stripTrailingZeros().toPlainString() + " units, "
-                                    + payers.size() + " tenants", pending)));
+
+            // Batch 39 (CR-61): every reading cuts the meter into stretches; each
+            // stretch is split among the tenancies on the meter's rooms in it, by
+            // days present. Tenancies not billed in this run (a leaver already
+            // settled) take their share away from the others: it is billed to nobody here.
+            MeterShares ms = meterShares(sub, inWindow, memberById.keySet());
+            java.util.Set<UUID> onMeter = new java.util.LinkedHashSet<>(ms.units().keySet());
+            if (!hasReading && !skipped) {
+                // Tenants on the meter now still get the "reading pending" note.
+                for (MeterRoomCoverage cov : coverageRepository.findActiveAsOf(sub.getId(), asOfBs)) {
+                    UUID mid = roomToMembership.get(cov.getRoomId());
+                    if (mid != null) onMeter.add(mid);
                 }
             }
-            if (!hasReading && !skipped) {
-                // A room can be on several sub-meters: name the meter, and keep
-                // the notes of the tenant's other meters (they used to be overwritten).
-                for (Map.Entry<UUID, Integer> e : payers) {
-                    addNote(noteByMembership, e.getKey(),
-                            "electricity reading pending for " + sub.getLabel() + " (B3)");
+            if (onMeter.isEmpty()) {
+                // Vacant/landlord meter - counted in the overage total, billed to nobody (M14).
+                continue;
+            }
+            String pending = hasReading ? ms.note() : skipped ? "reading skipped this month" : "reading pending";
+            int sharing = ms.tenants();
+            for (UUID mid : onMeter) {
+                BigDecimal own = ms.units().getOrDefault(mid, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal amount = round(own.multiply(rate), method);
+                addAmount(amountByMembership, mid, amount);
+                String shared = sharing > 1 ? "shared: " + ms.meterUnits().stripTrailingZeros().toPlainString()
+                        + " units, " + sharing + " tenants" : null;
+                addPart(parts, mid, new ElecPart(sub.getLabel(), own, rate, amount, joinNotes(shared, pending)));
+                if (!hasReading && !skipped) {
+                    // A room can be on several sub-meters: name the meter, and keep
+                    // the notes of the tenant's other meters.
+                    addNote(noteByMembership, mid, "electricity reading pending for " + sub.getLabel() + " (B3)");
+                } else if (ms.byDays().contains(mid)) {
+                    addNote(noteByMembership, mid, "split by days on " + sub.getLabel() + " (no reading on the change day)");
                 }
             }
         }
@@ -344,51 +322,98 @@ public class ElectricityEngine {
         return new SubMeteredResult(amountByMembership, noteByMembership, nea, overage, parts);
     }
 
+    /** Batch 39: one meter's units per billed tenancy over the run window. */
+    record MeterShares(Map<UUID, BigDecimal> units, BigDecimal meterUnits, int tenants, java.util.Set<UUID> byDays,
+                       String note) {
+    }
+
     /**
-     * Batch 38: the units the stayers pay after the tenants who left in this
-     * window. READING: the leaver's settled units come off. ESTIMATE (CR-49,
-     * CR-61): the estimate comes off and the stayers pay at most their day
-     * share. PROCEED_WITHOUT (MR-010): the leaver's day share is billed to
-     * nobody. Never below 0.
+     * Splits every stretch of [sub] in the window (one per confirmed reading:
+     * from the reading before it to it) among the tenancies on its rooms by
+     * days present (CR-61). A stretch can start before the window when the
+     * previous month was skipped. Only [billed] tenancies get units here; a
+     * leaver's share was billed on their settlement bill. A leaver who closed
+     * on an estimate caps the others at the stretch units minus it; a leaver
+     * who proceeded without a reading leaves their day share to nobody (MR-010).
      */
-    static BigDecimal stayersUnits(BigDecimal units, List<com.renterp.domain.moveout.entity.MoveOutMeter> closed,
-                                   String fromBs, String toBs, java.util.Set<UUID> payerIds,
-                                   Map<UUID, MemberInfo> members) {
-        long stayerDays = 0;
-        for (UUID mid : payerIds) {
-            MemberInfo mi = members.get(mid);
-            String start = mi == null || mi.occStartBs() == null || mi.occStartBs().compareTo(fromBs) <= 0
-                    ? fromBs : com.renterp.common.util.BsCalendar.addDays(mi.occStartBs(), -1);
-            stayerDays += Math.max(0, com.renterp.common.util.BsCalendar.daysBetween(start, toBs));
-        }
-        BigDecimal out = units;
-        long estimateLeaverDays = 0;
-        boolean anyEstimate = false;
-        for (com.renterp.domain.moveout.entity.MoveOutMeter row : closed) {
-            String start = row.getFromBs().compareTo(fromBs) > 0 ? row.getFromBs() : fromBs;
-            long leaverDays = Math.max(0, com.renterp.common.util.BsCalendar.daysBetween(start, row.getToBs()));
-            switch (row.getMode()) {
-                case READING -> out = out.subtract(row.getUnits() == null ? BigDecimal.ZERO : row.getUnits());
-                case ESTIMATE -> {
-                    out = out.subtract(row.getUnits() == null ? BigDecimal.ZERO : row.getUnits());
-                    estimateLeaverDays += leaverDays;
-                    anyEstimate = true;
-                }
-                case PROCEED_WITHOUT -> {
-                    long all = leaverDays + stayerDays;
-                    if (all > 0) {
-                        out = out.subtract(units.multiply(BigDecimal.valueOf(leaverDays))
-                                .divide(BigDecimal.valueOf(all), 2, java.math.RoundingMode.HALF_UP));
+    MeterShares meterShares(Meter sub, List<MeterReading> inWindow, java.util.Set<UUID> billed) {
+        Map<UUID, BigDecimal> out = new java.util.LinkedHashMap<>();
+        java.util.Set<UUID> present = new java.util.HashSet<>();
+        java.util.Set<UUID> byDays = new java.util.HashSet<>();
+        BigDecimal meterUnits = BigDecimal.ZERO;
+        BigDecimal leaverUnits = BigDecimal.ZERO;
+        String prev = null;
+        for (MeterReading r : inWindow) {
+            String to = r.getReadingDateBs();
+            String from = prev;
+            if (from == null) {
+                List<MeterReading> before = readingRepository.findLatestConfirmedOnOrBefore(sub.getId(),
+                        com.renterp.common.util.BsCalendar.addDays(to, -1), PageRequest.of(0, 1));
+                from = before.isEmpty() ? to : before.get(0).getReadingDateBs();
+            }
+            prev = to;
+            BigDecimal units = r.getConsumption();
+            meterUnits = meterUnits.add(units);
+            StretchAllocator.Split sp = StretchAllocator.split(units, from, to, presences(sub.getId(), from, to));
+            Map<UUID, BigDecimal> shares = sp.units();
+            if (moveOutMeters != null) {
+                for (com.renterp.domain.moveout.entity.MoveOutMeter row : moveOutMeters.findClosedInWindow(sub.getId(),
+                        from, to)) {
+                    UUID leaver = leaverOf(row);
+                    if (row.getMode() == com.renterp.domain.moveout.entity.MoveOutMeter.Mode.ESTIMATE && leaver != null) {
+                        shares = StretchAllocator.capForEstimate(shares, leaver, units, row.getUnits());
                     }
                 }
             }
+            boolean split = sp.byDays();
+            for (Map.Entry<UUID, BigDecimal> e : shares.entrySet()) {
+                present.add(e.getKey());
+                if (billed.contains(e.getKey())) {
+                    out.merge(e.getKey(), e.getValue(), BigDecimal::add);
+                    if (split) byDays.add(e.getKey());
+                } else {
+                    leaverUnits = leaverUnits.add(e.getValue());
+                }
+            }
         }
-        if (anyEstimate && stayerDays + estimateLeaverDays > 0) {
-            BigDecimal dayShare = units.multiply(BigDecimal.valueOf(stayerDays))
-                    .divide(BigDecimal.valueOf(stayerDays + estimateLeaverDays), 2, java.math.RoundingMode.HALF_UP);
-            out = out.min(dayShare);
+        String note = leaverUnits.signum() > 0
+                ? "after the leaver's part (" + leaverUnits.setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+                        .toPlainString() + " units)" : null;
+        return new MeterShares(out, meterUnits, present.size(), byDays, note);
+    }
+
+    /** Batch 39: who lived in the meter's rooms in {@code (from, to]} (room assignments, CR-61). */
+    private List<StretchAllocator.Presence> presences(UUID meterId, String from, String to) {
+        if (assignments == null) {
+            return List.of();
         }
-        return out.max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
+        List<UUID> rooms = coverageRepository.findActiveAsOf(meterId, to).stream()
+                .map(MeterRoomCoverage::getRoomId).toList();
+        if (rooms.isEmpty()) {
+            return List.of();
+        }
+        List<StretchAllocator.Presence> out = new ArrayList<>();
+        for (com.renterp.domain.tenancy.entity.RoomAssignment a : assignments.findOverlapping(rooms, from, to)) {
+            String start = a.getEffectiveFromBs();
+            // CR-58 / MTR-079: a newcomer whose skipped-meter task expired is billed
+            // from the old reading, as if there the whole stretch.
+            if (expiredMoveInTask(meterId, a.getMembershipId(), start)) {
+                start = from;
+            }
+            out.add(new StretchAllocator.Presence(a.getMembershipId(), start, a.getEffectiveToBs()));
+        }
+        return out;
+    }
+
+    private boolean expiredMoveInTask(UUID meterId, UUID membershipId, String moveInBs) {
+        return readingTasks != null && readingTasks.existsByMeterIdAndMembershipIdAndKindAndStatusAndMoveInBs(meterId,
+                membershipId, com.renterp.domain.meterreading.entity.ReadingTask.Kind.MOVE_IN_SKIPPED,
+                com.renterp.domain.meterreading.entity.ReadingTask.Status.EXPIRED, moveInBs);
+    }
+
+    private UUID leaverOf(com.renterp.domain.moveout.entity.MoveOutMeter row) {
+        return moveOuts == null ? null : moveOuts.findById(row.getMoveOutId())
+                .map(com.renterp.domain.moveout.entity.MoveOut::getMembershipId).orElse(null);
     }
 
     private static void addPart(Map<UUID, List<ElecPart>> parts, UUID membershipId, ElecPart part) {
@@ -399,30 +424,6 @@ public class ElectricityEngine {
         if (a == null || a.isBlank()) return b;
         if (b == null || b.isBlank()) return a;
         return a + "; " + b;
-    }
-
-    // ── M1: tenant moved in during the period ──────────────────────────────────
-
-    record JoinUnits(BigDecimal units, String note) {}
-
-    /**
-     * Units a tenant who moved in on {@code mi.occStartBs()} used on this meter.
-     * With a reading taken on or before the move-in day (and inside the period,
-     * normally the TENANT_JOIN reading) only the units after it are theirs; the
-     * earlier units stay with the owner (spec M14). Without one, the period's
-     * units are prorated by the days they lived there and the bill says so.
-     */
-    private JoinUnits unitsSinceMoveIn(UUID meterId, String fromBs, String toBs, MemberInfo mi,
-                                       int daysInPeriod, BigDecimal periodUnits) {
-        List<MeterReading> anchor = readingRepository.findLatestConfirmedOnOrBefore(meterId, mi.occStartBs(),
-                PageRequest.of(0, 1));
-        if (!anchor.isEmpty() && anchor.get(0).getReadingDateBs().compareTo(fromBs) >= 0) {
-            String from = anchor.get(0).getReadingDateBs();
-            return new JoinUnits(unitsInWindow(meterId, from, toBs), "units since move-in reading " + from);
-        }
-        BigDecimal prorated = periodUnits.multiply(BigDecimal.valueOf(mi.daysOccupied()))
-                .divide(BigDecimal.valueOf(daysInPeriod), 2, RoundingMode.HALF_UP);
-        return new JoinUnits(prorated, "estimated: no move-in reading, " + mi.daysOccupied() + "/" + daysInPeriod + " days");
     }
 
     // ── M2: infrastructure meters ──────────────────────────────────────────────

@@ -63,6 +63,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -271,7 +272,7 @@ public class SettlementService {
                 row.setMode(Mode.READING);
                 row.setReadingId(r.getId());
                 row.setToBs(r.getReadingDateBs());
-                row.setUnits(readingUnits(meter, from, r.getReadingDateBs(), meterRooms(meter, vacate)));
+                row.setUnits(readingUnits(meter, mo.getMembershipId(), from, r.getReadingDateBs()));
                 row.setBasis((pathOf(mo) == Path.C ? "Monthly reading " : "Closing reading ")
                         + r.getReadingValue().stripTrailingZeros().toPlainString() + " on " + r.getReadingDateBs());
             }
@@ -328,7 +329,7 @@ public class SettlementService {
                     .fromBs(from)
                     .toBs(r.getReadingDateBs())
                     .readingId(r.getId())
-                    .units(readingUnits(meter, from, r.getReadingDateBs(), meterRooms(meter, mo.getPlannedMoveOutBs())))
+                    .units(readingUnits(meter, mo.getMembershipId(), from, r.getReadingDateBs()))
                     .basis((pathOf(mo) == Path.C ? "Monthly reading " : "Closing reading ")
                             + r.getReadingValue().stripTrailingZeros().toPlainString() + " on " + r.getReadingDateBs())
                     .build());
@@ -575,7 +576,7 @@ public class SettlementService {
                 basis = row.get().getBasis();
                 to = row.get().getToBs();
             } else if (mode == Mode.READING) {
-                units = readingUnits(meter, from, closing.reading().getReadingDateBs(), meterRooms(meter, vacate));
+                units = readingUnits(meter, mo.getMembershipId(), from, closing.reading().getReadingDateBs());
                 to = closing.reading().getReadingDateBs();
                 basis = (pathOf(mo) == Path.C ? "Monthly reading " : "Closing reading ")
                         + closing.reading().getReadingValue().stripTrailingZeros().toPlainString()
@@ -710,8 +711,8 @@ public class SettlementService {
                     .setParameter("from", w[0]).setParameter("to", w[1]).getSingleResult() > 0;
             return new Closing(pending ? "WAITING_APPROVAL" : "WAITING", null, null);
         }
-        Optional<ReadingTask> task = tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meter.getId(),
-                ReadingTask.Kind.MOVE_OUT_CLOSING, vacate, EnumSet.of(ReadingTask.Status.DONE));
+        Optional<ReadingTask> task = tasks.findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(meter.getId(),
+                ReadingTask.MOVE_DAY, vacate, EnumSet.of(ReadingTask.Status.DONE));
         if (task.isPresent() && task.get().getReadingId() != null) {
             Optional<MeterReading> r = readings.findById(task.get().getReadingId())
                     .filter(x -> x.getStatus() == ReadingStatus.CONFIRMED);
@@ -719,8 +720,8 @@ public class SettlementService {
                 return new Closing("DONE", r.get(), task.get().getId());
             }
         }
-        Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meter.getId(),
-                ReadingTask.Kind.MOVE_OUT_CLOSING, vacate, ReadingTask.LIVE);
+        Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(meter.getId(),
+                ReadingTask.MOVE_DAY, vacate, ReadingTask.LIVE);
         if (live.isPresent()) {
             return new Closing(live.get().getStatus() == ReadingTask.Status.LOCKED ? "WAITING_APPROVAL" : "WAITING",
                     null, live.get().getId());
@@ -730,18 +731,32 @@ public class SettlementService {
 
     /**
      * The leaver's units up to a reading: every stretch between confirmed
-     * readings in {@code (fromBs, cutBs]}, split equally among the tenants
-     * present in that stretch (the flow map: "equal split before it among
-     * those present").
+     * readings in {@code (fromBs, cutBs]} split among the tenancies on the
+     * meter's rooms day by day (batch 39, the same rule the monthly
+     * bills use, so the leaver's part and the stayers' parts add up to the
+     * stretch and nothing is billed twice).
      */
-    BigDecimal readingUnits(Meter meter, String fromBs, String cutBs, Set<UUID> meterRooms) {
+    BigDecimal readingUnits(Meter meter, UUID leaver, String fromBs, String cutBs) {
         BigDecimal total = BigDecimal.ZERO;
         String prev = fromBs;
         for (MeterReading r : readings.findConsumptionInWindow(meter.getId(), fromBs, cutBs)) {
-            long present = presentCount(meterRooms, prev, r.getReadingDateBs());
-            total = total.add(r.getConsumption().divide(BigDecimal.valueOf(Math.max(1, present)), 4,
-                    RoundingMode.HALF_UP));
-            prev = r.getReadingDateBs();
+            String to = r.getReadingDateBs();
+            Set<UUID> rooms = meterRooms(meter, to);
+            List<com.renterp.domain.billing.service.StretchAllocator.Presence> here = rooms.isEmpty() ? List.of()
+                    : em.createQuery("""
+                            select a from RoomAssignment a where a.roomId in :rooms
+                              and a.effectiveFromBs < :to and (a.effectiveToBs is null or a.effectiveToBs > :from)
+                            """, com.renterp.domain.tenancy.entity.RoomAssignment.class)
+                    .setParameter("rooms", rooms).setParameter("from", prev).setParameter("to", to)
+                    .getResultStream()
+                    .map(a -> new com.renterp.domain.billing.service.StretchAllocator.Presence(a.getMembershipId(),
+                            a.getEffectiveFromBs(), a.getEffectiveToBs()))
+                    .toList();
+            Map<UUID, BigDecimal> shares = com.renterp.domain.billing.service.StretchAllocator
+                    .split(r.getConsumption(), prev, to, here).units();
+            // Nobody on record (rooms not on the meter then): the leaver's own reading.
+            total = total.add(shares.isEmpty() ? r.getConsumption() : shares.getOrDefault(leaver, BigDecimal.ZERO));
+            prev = to;
         }
         return total.setScale(2, RoundingMode.HALF_UP);
     }

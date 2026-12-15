@@ -44,4 +44,19 @@ public interface ReadingTaskRepository extends JpaRepository<ReadingTask, UUID> 
     @Query("select t from ReadingTask t where t.status = com.renterp.domain.meterreading.entity.ReadingTask$Status.OPEN "
             + "and t.expiresOnBs <= :today")
     List<ReadingTask> findOpenDue(@Param("today") String today);
+
+    /** Batch 39 (CR-58): the newcomer's skipped-meter task on this meter expired. */
+    boolean existsByMeterIdAndMembershipIdAndKindAndStatusAndMoveInBs(UUID meterId, UUID membershipId,
+                                                                      ReadingTask.Kind kind, Status status,
+                                                                      String moveInBs);
+
+    /** Batch 39 (MR-008): a live move-day task (closing or room change) of one meter and date. */
+    Optional<ReadingTask> findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(UUID meterId,
+                                                                           Collection<ReadingTask.Kind> kinds,
+                                                                           String moveInBs,
+                                                                           Collection<Status> statuses);
+
+    List<ReadingTask> findByPropertyIdAndKindInAndMoveInBsAndStatusIn(UUID propertyId,
+                                                                     Collection<ReadingTask.Kind> kinds,
+                                                                     String moveInBs, Collection<Status> statuses);
 }

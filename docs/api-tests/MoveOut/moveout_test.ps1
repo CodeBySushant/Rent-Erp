@@ -1,5 +1,6 @@
 # =============================================================================
-# Move-out (notice and settlement) - live API test (PowerShell 5.1+)
+# Move-out (batch 38: notice, approval, settlement bill, deposit refunds, Force Vacate)
+# and room change (batch 39) - live API test (PowerShell 5.1+)
 #
 # Needs the backend running from backend\ with APP_ENV=local and
 # AUTH_ENFORCED=true (or unset). OTP codes are read from backend\logs\rent-erp.log,
@@ -163,36 +164,67 @@ $n2 = Call POST ('/memberships/' + $mC + '/move-out') @{ plannedMoveOutBs = $tod
 Check 'tenant gives notice again' $n2 201
 $moC = $n2.Body.data.id
 
+# --- Batch 38: owner approves C's request (Path A: before this month ends) ---------------
+Check 'tenant cannot approve -> 403' (Call POST ('/move-outs/' + $moC + '/approve') @{ } $C) 403 'FORBIDDEN'
+$ap = Call POST ('/move-outs/' + $moC + '/approve') @{ } $A
+Check 'owner approves C' $ap 200
+Assert 'approved on Path A' (($ap.Body.data.status -eq 'APPROVED' -or $ap.Body.data.status -eq 'VACATED') -and ($ap.Body.data.path -eq 'A')) $ap.Raw
+
 # --- Settlement guards --------------------------------------------------------------------
-Check 'tenant cannot settle -> 403' (Call POST ('/move-outs/' + $moC + '/settle') @{ movedOutBs = $today } $C) 403 'FORBIDDEN'
-Check 'other owner cannot settle -> 403' (Call POST ('/move-outs/' + $moC + '/settle') @{ movedOutBs = $today } $B) 403 'FORBIDDEN'
+Check 'tenant cannot generate the settlement -> 403' (Call POST ('/move-outs/' + $moC + '/settlement/generate') @{ } $C) 403 'FORBIDDEN'
+Check 'other owner cannot open the settlement -> 403' (Call GET ('/move-outs/' + $moC + '/settlement') $null $B) 403 'FORBIDDEN'
 $proof = (Upload $png 'r.png' 'PAYMENT_PROOF' $prop.id $C).Body.data.id
 $pp = (CallKey ('/tenant-bills/' + $billC + '/payment-proofs') @{ amount = 500; method = 'WALLET'; paidAtBs = $today; proofFileId = $proof } $C ([guid]::NewGuid().ToString())).Body.data
-Check 'a waiting payment blocks settlement -> 409' (Call POST ('/move-outs/' + $moC + '/settle') @{ movedOutBs = $today } $A) 409 'PENDING_PAYMENTS'
+Check 'a waiting payment blocks the settlement bill -> 409' (Call POST ('/move-outs/' + $moC + '/settlement/generate') @{ } $A) 409 'PENDING_PAYMENTS'
 Call POST ('/payments/' + $pp.id + '/reject') @{ reason = 'Not received' } $A | Out-Null
 
-# --- Settle C: deposit pays the bill, then final charges and damages, rest refunded -------
-$s = Call POST ('/move-outs/' + $moC + '/settle') @{ movedOutBs = $today; finalCharges = 800; finalChargesNote = 'Last days electricity'; deductions = 1000; deductionsNote = 'Broken window' } $A
-Check 'owner settles C' $s 200
-$sd = $s.Body.data
-Assert 'refund 2700 (15000 - 10500 - 800 - 1000), nothing still owed' (($sd.refundAmount -eq 2700) -and ($sd.tenantStillOwes -eq 0) -and ($sd.depositApplied -eq 12300) -and ($sd.outstandingBefore -eq 10500)) $s.Raw
-Assert 'C bill paid by the deposit' ((BillNow $billC $A).paymentStatus -eq 'PAID')
-$hist = @((Call GET ('/tenant-bills/' + $billC + '/payments') $null $A).Body.data)
-Assert 'bill history shows the deposit payment' (@($hist | Where-Object { $_.note -eq 'Deposit applied at move-out' -and $_.status -eq 'APPROVED' }).Count -eq 1) ($hist | ConvertTo-Json -Depth 4)
-Assert 'deposit marked partly refunded' ((Call GET ('/memberships/' + $mC + '/deposit') $null $A).Body.data.status -eq 'REFUNDED_PARTIAL')
-Assert 'tenancy ended, room 101 free' (((Call GET ('/memberships/' + $mC) $null $A).Body.data.status -eq 'TERMINATED') -and ((Call GET ('/properties/' + $prop.id + '/summary') $null $A).Body.data.occupiedRooms -eq 1))
-Assert 'My Stay shows the ended tenancy' ((Call GET '/me/stay' $null $C).Body.data.stays[0].status -eq 'TERMINATED')
-Check 'settling again -> 409' (Call POST ('/move-outs/' + $moC + '/settle') @{ movedOutBs = $today } $A) 409 'MOVE_OUT_CLOSED'
-Check 'notice on an ended tenancy -> 400' (Call POST ('/memberships/' + $mC + '/move-out') @{ plannedMoveOutBs = $today } $A) 400 'TENANCY_ENDED'
+# --- Settlement bill: made once, sent once (CR-13); the deposit never pays it (CR-15) -------
+Check 'owner adds a damage charge' (Call POST ('/move-outs/' + $moC + '/settlement/charges') @{ description = 'Broken window'; amount = 1000 } $A) 200
+$st = (Call GET ('/move-outs/' + $moC + '/settlement') $null $A).Body.data
+Assert 'settlement open, no meters (fixed electricity), carries the May bill' ($st.open -and (-not $st.subMetered) -and ($st.preview.carried -eq 10500)) ($st | ConvertTo-Json -Depth 5)
+$g = Call POST ('/move-outs/' + $moC + '/settlement/generate') @{ } $A
+Check 'owner makes the settlement bill (draft)' $g 200
+Assert 'draft settlement bill' ($g.Body.data.bill.status -eq 'DRAFT') $g.Raw
+$cf = Call POST ('/move-outs/' + $moC + '/settlement/confirm') @{ } $A
+Check 'owner sends the settlement bill' $cf 200
+$sb = $cf.Body.data.bill
+Assert 'settlement bill issued and still owed (the deposit did not pay it)' (($sb.status -eq 'ISSUED') -and ($sb.balanceDue -gt 0)) $cf.Raw
+Check 'sending again -> 409' (Call POST ('/move-outs/' + $moC + '/settlement/confirm') @{ } $A) 409
+Assert 'May bill carried into the settlement bill' ((BillNow $billC $A).balanceDue -eq 0)
+Assert 'deposit still held' ((Call GET ('/memberships/' + $mC + '/deposit') $null $A).Body.data.status -ne 'REFUNDED_PARTIAL')
 
-# --- Settle D: no deposit, the bill stays owed ------------------------------------------------
-$nD = (Call POST ('/memberships/' + $mD + '/move-out') @{ plannedMoveOutBs = $today } $A).Body.data
-Assert 'owner gives notice for D' (($nD.status -eq 'NOTICE_GIVEN') -and (-not $nD.requestedByTenant))
-$sD = (Call POST ('/move-outs/' + $nD.id + '/settle') @{ movedOutBs = $today } $A).Body.data
-Assert 'D: no refund, still owes the Rs 8500 bill' (($sD.refundAmount -eq 0) -and ($sD.tenantStillOwes -eq 8500)) ($sD | ConvertTo-Json)
-Assert 'D bill still unpaid (history kept)' ((BillNow $billD $A).balanceDue -eq 8500)
-Assert 'both rooms free' ((Call GET ('/properties/' + $prop.id + '/summary') $null $A).Body.data.occupiedRooms -eq 0)
-Assert 'owner list shows two settled move-outs' (@((Call GET ('/properties/' + $prop.id + '/move-outs?status=SETTLED') $null $A).Body.data).Count -eq 2)
+# --- Deposit refund: owner starts, tenant approves or rejects (CR-24 / CR-28) ---------------
+$dr = (Call GET ('/memberships/' + $mC + '/deposit-refunds') $null $A).Body.data
+Assert 'refund can start, Rs 15000 refundable' ($dr.canStart -and ($dr.refundable -ge 15000)) ($dr | ConvertTo-Json -Depth 4)
+Check 'tenant cannot start a refund -> 403' (Call POST ('/memberships/' + $mC + '/deposit-refunds') @{ amount = 100; method = 'CASH' } $C) 403 'FORBIDDEN'
+$r1 = (Call POST ('/memberships/' + $mC + '/deposit-refunds') @{ amount = 5000; method = 'CASH'; note = 'Part one' } $A).Body.data
+$rid = ($r1.refunds | Where-Object { $_.status -eq 'PENDING' }).id
+Assert 'refund pending' ($rid -ne $null) ($r1 | ConvertTo-Json -Depth 4)
+Check 'a second pending refund -> 409' (Call POST ('/memberships/' + $mC + '/deposit-refunds') @{ amount = 100; method = 'CASH' } $A) 409
+Check 'owner cannot approve for the tenant -> 403' (Call POST ('/deposit-refunds/' + $rid + '/approve') @{ } $A) 403 'FORBIDDEN'
+Check 'tenant approves the refund' (Call POST ('/deposit-refunds/' + $rid + '/approve') @{ } $C) 200
+$r2 = (Call POST ('/memberships/' + $mC + '/deposit-refunds') @{ amount = 2000; method = 'BANK' } $A).Body.data
+$rid2 = ($r2.refunds | Where-Object { $_.status -eq 'PENDING' }).id
+Check 'tenant rejects the second refund' (Call POST ('/deposit-refunds/' + $rid2 + '/reject') @{ reason = 'Not received' } $C) 200
+$dr2 = (Call GET ('/memberships/' + $mC + '/deposit-refunds') $null $C).Body.data
+Assert 'Rs 5000 refunded, the rejected one kept in history' (($dr2.refunded -eq 5000) -and (@($dr2.refunds | Where-Object { $_.status -eq 'REJECTED' }).Count -eq 1)) ($dr2 | ConvertTo-Json -Depth 4)
+
+# --- Batch 39: room change (CR-45, CR-46) -----------------------------------------------------
+$r103 = (Call POST '/rooms' @{ floorId = $floorId; name = '103' } $A).Body.data.id
+Check 'tenant cannot change rooms -> 403' (Call POST ('/memberships/' + $mD + '/room-changes') @{ removeRoomIds = @($r102); addRoomIds = @($r103); effectiveDateBs = $today } $D) 403 'FORBIDDEN'
+Check 'removing the only room -> 400' (Call POST ('/memberships/' + $mD + '/room-changes') @{ removeRoomIds = @($r102); addRoomIds = @(); effectiveDateBs = $today } $A) 400 'KEEP_ONE_ROOM'
+$rc = Call POST ('/memberships/' + $mD + '/room-changes') @{ removeRoomIds = @($r102); addRoomIds = @($r103); effectiveDateBs = $today } $A
+Check 'owner moves D from 102 to 103' $rc 200
+Assert 'rent kept, no meters to read (fixed electricity)' (($rc.Body.data.newRent -eq 8000) -and (@($rc.Body.data.meters).Count -eq 0) -and ($rc.Body.data.added[0].name -eq '103')) $rc.Raw
+Assert 'tenant sees the room change' (@((Call GET ('/memberships/' + $mD + '/room-changes') $null $D).Body.data).Count -eq 1)
+Check 'other owner cannot see it -> 403' (Call GET ('/memberships/' + $mD + '/room-changes') $null $B) 403 'FORBIDDEN'
+
+# --- Force Vacate D (CR-47) -------------------------------------------------------------------
+Check 'force vacate needs a reason -> 400' (Call POST ('/memberships/' + $mD + '/force-vacate') @{ vacateBs = $today } $A) 400
+$fv = Call POST ('/memberships/' + $mD + '/force-vacate') @{ vacateBs = $today; reason = 'Rent unpaid' } $A
+Check 'owner force-vacates D' $fv 201
+Assert 'Force Vacate on Path A' (($fv.Body.data.kind -eq 'FORCE_VACATE') -and ($fv.Body.data.path -eq 'A')) $fv.Raw
+Assert 'owner list shows the move-outs' (@((Call GET ('/properties/' + $prop.id + '/move-outs') $null $A).Body.data).Count -ge 2)
 
 Write-Host ''
 Write-Host ('Passed: ' + $script:pass + '   Failed: ' + $script:fail)

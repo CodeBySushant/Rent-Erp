@@ -43,4 +43,16 @@ public interface RoomAssignmentRepository extends JpaRepository<RoomAssignment, 
             """)
     List<UUID> findOccupiedRoomIds(@Param("roomIds") java.util.Collection<UUID> roomIds,
                                    @Param("status") MembershipStatus status);
+
+    /**
+     * Batch 39: every assignment of [roomIds] that overlaps {@code (fromBs, toBs]}
+     * (any tenancy, ended or not) - who lived on a meter's rooms in a stretch.
+     */
+    @Query("""
+            select a from RoomAssignment a
+            where a.roomId in :roomIds and a.effectiveFromBs < :toBs
+              and (a.effectiveToBs is null or a.effectiveToBs > :fromBs)
+            """)
+    List<RoomAssignment> findOverlapping(@Param("roomIds") java.util.Collection<UUID> roomIds,
+                                         @Param("fromBs") String fromBs, @Param("toBs") String toBs);
 }

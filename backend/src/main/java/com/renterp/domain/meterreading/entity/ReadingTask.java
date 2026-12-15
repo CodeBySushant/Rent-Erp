@@ -42,8 +42,11 @@ import java.util.UUID;
 @AllArgsConstructor
 public class ReadingTask extends BaseAuditEntity {
 
-    /** MOVE_IN_SKIPPED (batch 36) or MOVE_OUT_CLOSING (batch 38: a Path A/B closing reading; moveInBs holds the vacate date). */
-    public enum Kind { MOVE_IN_SKIPPED, MOVE_OUT_CLOSING }
+    /** MOVE_IN_SKIPPED (batch 36), MOVE_OUT_CLOSING (batch 38: a Path A/B closing reading; moveInBs holds the vacate date) or ROOM_CHANGE (batch 39: a move-day reading; moveInBs holds the move day). */
+    public enum Kind { MOVE_IN_SKIPPED, MOVE_OUT_CLOSING, ROOM_CHANGE }
+
+    /** Batch 39 (MR-008): kinds whose task is a move-day reading (moveInBs holds the move day). */
+    public static final Set<Kind> MOVE_DAY = EnumSet.of(Kind.MOVE_OUT_CLOSING, Kind.ROOM_CHANGE);
 
     public enum Status { OPEN, LOCKED, DONE, EXPIRED, REPLACED }
 

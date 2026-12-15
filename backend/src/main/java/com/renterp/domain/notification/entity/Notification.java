@@ -96,6 +96,7 @@ public class Notification extends BaseAuditEntity {
         DEPOSIT_REFUND_REQUESTED("Deposit refund to approve"),
         DEPOSIT_REFUND_APPROVED("Deposit refund approved"),
         DEPOSIT_REFUND_REJECTED("Deposit refund rejected"),
+        ROOM_CHANGED("Your rooms changed"),
         SUPPORT_TICKET_RESOLVED("Support replied"),
         AGREEMENT_ADDED("Agreement added");
 

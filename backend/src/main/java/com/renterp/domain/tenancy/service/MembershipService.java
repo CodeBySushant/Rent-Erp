@@ -239,6 +239,13 @@ public class MembershipService {
             throw new DuplicateResourceException("RoomAssignment",
                     "roomId (active)", room.getId().toString());
         }
+        // Batch 39: a room someone leaves on a later date (a room change) is
+        // still theirs until then.
+        if (!assignmentRepository.findOverlapping(java.util.List.of(room.getId()), req.getEffectiveFromBs(),
+                "9999-99-99").stream().filter(x -> x.getEffectiveToBs() != null).toList().isEmpty()) {
+            throw new InvalidOperationException("ROOM_TAKEN_UNTIL",
+                    "Room " + room.getName() + " is still taken after that date.");
+        }
         // Also block the same (membership, room) pair from double-assign (same shape as
         // MeterRoomCoverage's active-pair rule).
         if (assignmentRepository.findFirstByMembershipIdAndRoomIdAndEffectiveToBsIsNull(membershipId, room.getId()).isPresent()) {
