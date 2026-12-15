@@ -207,8 +207,23 @@ public class SettlementService {
                         c.notReady() == null, c.notReady(), c.creditUsed(), c.creditLeft()),
                 bill.map(b -> new SettlementResponse.Bill(b.getId(), b.getStatus().name(), b.getTotalDue(),
                         b.getAmountPaid(), b.getBalanceDue())).orElse(null),
-                money);
+                money,
+                suggestedMoveOutCharge(p, c.charges(), bill.isPresent()));
     }
+
+    /** Batch 42: the property's usual move-out charge, while it is not on the settlement yet. */
+    public static BigDecimal suggestedMoveOutCharge(Property p, List<MoveOutCharge> charges, boolean billMade) {
+        BigDecimal amount = p.getMoveOutChargeAmount();
+        if (billMade || amount == null || amount.signum() <= 0) {
+            return null;
+        }
+        boolean added = charges.stream().anyMatch(x -> MOVE_OUT_CHARGE.equalsIgnoreCase(
+                x.getDescription() == null ? "" : x.getDescription().trim()));
+        return added ? null : amount;
+    }
+
+    /** Batch 42: the name the suggested charge is added under. */
+    public static final String MOVE_OUT_CHARGE = "Move-out charge";
 
     // ── When the settlement opens ────────────────────────────────────────────
 

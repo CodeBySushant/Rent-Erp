@@ -114,4 +114,9 @@ public class UpdatePropertyRequest {
     @Min(value = 0, message = "Cycle days cannot be negative")
     @Max(value = 15, message = "Cycle days must not exceed 15")
     private Short cycleOpenDays;
+
+    /** Batch 42: the usual move-out charge offered on the settlement; 0 removes it. */
+    @DecimalMin(value = "0.00", message = "Move-out charge cannot be negative")
+    @jakarta.validation.constraints.Digits(integer = 8, fraction = 2, message = "Move-out charge has too many digits")
+    private BigDecimal moveOutChargeAmount;
 }

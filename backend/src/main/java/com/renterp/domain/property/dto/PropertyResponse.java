@@ -57,6 +57,8 @@ public class PropertyResponse {
     /** Batch 40 (CR-53): days before the bill date the cycle opens (the default when not set). */
     private final int cycleOpenDays;
     private final boolean cycleOpenDaysDefault;
+    /** Batch 42: the usual move-out charge offered on the settlement, or null. */
+    private final BigDecimal moveOutChargeAmount;
     /** Batch 41 (CR-57): BS or AD, chosen at creation. */
     private final String billingCalendar;
     private final boolean active;
@@ -100,6 +102,7 @@ public class PropertyResponse {
         this.moveDayTaskDays = property.getMoveDayTaskDays();
         this.cycleOpenDays = com.renterp.domain.meterreading.service.ReadingDueService.openDaysOf(property);
         this.cycleOpenDaysDefault = property.getCycleOpenDays() == null;
+        this.moveOutChargeAmount = property.getMoveOutChargeAmount();
         this.billingCalendar = property.getBillingCalendar() == null ? "BS" : property.getBillingCalendar().name();
         this.active = property.isActive();
         this.joinCode = property.getJoinCode();

@@ -112,8 +112,9 @@ public class PropertyService {
                 .penaltyType(request.getPenaltyType())
                 .penaltyFrequency(request.getPenaltyFrequency())
                 .penaltyGraceDays(request.getPenaltyGraceDays())
-                .penaltyCapAmount(request.getPenaltyCapAmount())
+                .penaltyCapAmount(positiveOrNull(request.getPenaltyCapAmount()))
                 .penaltyAmount(request.getPenaltyAmount())
+                .moveOutChargeAmount(positiveOrNull(request.getMoveOutChargeAmount()))
                 .lateDepartureChargeType(request.getLateDepartureChargeType())
                 .lateDepartureChargeAmount(request.getLateDepartureChargeAmount())
                 .roundingMethod(request.getRoundingMethod())
@@ -267,12 +268,7 @@ public class PropertyService {
         if (request.getPenaltyGraceDays() != null) {
             property.setPenaltyGraceDays(request.getPenaltyGraceDays());
         }
-        if (request.getPenaltyCapAmount() != null) {
-            property.setPenaltyCapAmount(request.getPenaltyCapAmount());
-        }
-        if (request.getPenaltyAmount() != null) {
-            property.setPenaltyAmount(request.getPenaltyAmount());
-        }
+        applyPolicies(property, request);
         if (request.getLateDepartureChargeType() != null) {
             property.setLateDepartureChargeType(request.getLateDepartureChargeType());
         }
@@ -372,5 +368,40 @@ public class PropertyService {
                 || r.getRoundingMethod() != null || r.getRoundingRemainderTo() != null
                 || r.getOverageThresholdPercent() != null || r.getOverageAction() != null
                 || r.getTdsEnabled() != null || r.getTdsRatePercent() != null;
+    }
+
+    /** Batch 42: amounts where 0 means "none". */
+    static java.math.BigDecimal positiveOrNull(java.math.BigDecimal v) {
+        return v == null || v.signum() <= 0 ? null : v;
+    }
+
+    /**
+     * Batch 42: the Penalties and Vacancy settings. A cap of 0 means no cap;
+     * turning late fees off clears their amount and cap; turning them on (or
+     * changing the amount) needs an amount; a move-out charge of 0 removes it.
+     */
+    static void applyPolicies(Property property, UpdatePropertyRequest request) {
+        // Batch 42: a cap of 0 means no cap.
+        if (request.getPenaltyCapAmount() != null) {
+            property.setPenaltyCapAmount(positiveOrNull(request.getPenaltyCapAmount()));
+        }
+        if (request.getPenaltyAmount() != null) {
+            property.setPenaltyAmount(request.getPenaltyAmount());
+        }
+        // Batch 42: penalties on need an amount; off clears what they charged.
+        if (property.getPenaltyType() == null || property.getPenaltyType() == Property.PenaltyType.NONE) {
+            if (request.getPenaltyType() != null) {
+                property.setPenaltyAmount(null);
+                property.setPenaltyCapAmount(null);
+            }
+        } else if ((request.getPenaltyType() != null || request.getPenaltyAmount() != null)
+                && (property.getPenaltyAmount() == null || property.getPenaltyAmount().signum() <= 0)) {
+            throw new com.renterp.common.exception.InvalidOperationException("PENALTY_AMOUNT_REQUIRED",
+                    "Enter the late fee amount, or turn late fees off.");
+        }
+        // Batch 42: the usual move-out charge; 0 removes it.
+        if (request.getMoveOutChargeAmount() != null) {
+            property.setMoveOutChargeAmount(positiveOrNull(request.getMoveOutChargeAmount()));
+        }
     }
 }

@@ -13,12 +13,14 @@ import java.util.UUID;
  *                  B: once the vacate month's normal bill is sent; C: once the tenancy ended)
  * @param openNote  when not open, why
  * @param subMetered the property bills electricity from sub-meters (meters are closed one by one)
+ * @param suggestedMoveOutCharge batch 42: the property's usual move-out charge, offered while no charge
+ *                  of that name is on the settlement and no bill was made; null otherwise
  */
 public record SettlementResponse(UUID moveOutId, UUID membershipId, String tenantName, String rooms, String path,
                                  String status, String vacateBs, boolean open, String openNote, boolean subMetered,
                                  List<RentLine> rent, List<MeterLine> meters, List<ChargeLine> charges,
                                  BigDecimal carriedPreview, BigDecimal advanceAvailable, BigDecimal defaultRate,
-                                 Preview preview, Bill bill, Money money) {
+                                 Preview preview, Bill bill, Money money, BigDecimal suggestedMoveOutCharge) {
 
     /** A month's rent: charged for unbilled days up to the vacate date, or credited for prepaid days after it. */
     public record RentLine(String monthBs, int days, int daysInMonth, BigDecimal amount, boolean credit) {}
