@@ -213,3 +213,14 @@ A full spec-vs-code audit (see [../../RENT_ERP_CONTEXT.md](../../RENT_ERP_CONTEX
 - Verified live against Postgres: migration applied cleanly (schema now v4), created a property exercising the new fields, confirmed correct JSON round-trip, cleaned up test rows.
 
 No endpoint signatures changed — additive only, no test regressions expected. Full 12/12 `TEST_RESULTS.md` scenarios remain valid.
+
+
+## Batch 42 (V49, 2026-12-15): Vacancy and Penalty settings saved to the server
+
+Property Settings → Policies → Vacancy / Penalties used to keep the values on the phone only. They now read the saved property and save with `PUT /api/v1/properties/{id}`.
+
+* **Vacancy:** notice period in days (`vacancyNoticePeriodDays`, used by move-out requests to show the notice shortfall) and the usual move-out charge (`move_out_charge_amount`, 0 removes it). The settlement offers it as `suggestedMoveOutCharge` while no charge named "Move-out charge" is on it and no bill was made; the owner adds it with one tap or leaves it out. Early departure follows the flow map: a tenant can ask for any listed date, the shortfall is shown, and the owner approves or rejects; there is no automatic fee (the owner can add a charge on the settlement).
+* **Penalties (late fee, after the due date plus the grace days, on the next bill; CR-32 when off):** `penaltyType` NONE, FIXED (rupees), PERCENTAGE (of the bill's own unpaid charges) or PER_DAY (rupees per day late); `penaltyFrequency` ONE_TIME or PER_MONTH; `penaltyGraceDays`; `penaltyAmount`; `penaltyCapAmount` (most charged per overdue bill; 0 = no cap, and V49 turns stored 0 caps into no cap). Off clears the amount and cap; on needs an amount (`PENALTY_AMOUNT_REQUIRED`). A rename or other setting is never blocked by older penalty data.
+* New properties send the move-out charge from the setup wizard too.
+
+Tests: `PolicySettingsTest`.

@@ -96,6 +96,14 @@ public class Property extends BaseAuditEntity {
      * created and not changed after. Billing still runs on BS months for now;
      * AD properties are marked so they can move to AD months later.
      */
+    /**
+     * Batch 42: the property's usual move-out charge (cleaning and the like).
+     * Offered on the settlement as a charge the owner adds or leaves out; never
+     * added by itself. Null = none.
+     */
+    @Column(name = "move_out_charge_amount", precision = 10, scale = 2)
+    private java.math.BigDecimal moveOutChargeAmount;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "billing_calendar", nullable = false, length = 2)
     @Builder.Default

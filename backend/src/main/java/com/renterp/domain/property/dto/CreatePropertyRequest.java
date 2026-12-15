@@ -59,6 +59,11 @@ public class CreatePropertyRequest {
     @Max(value = 32, message = "Billing day must be between 1 and 32")
     private short billingDay = 1;
 
+    /** Batch 42: the usual move-out charge offered on the settlement (0 or empty = none). */
+    @jakarta.validation.constraints.DecimalMin(value = "0.00", message = "Move-out charge cannot be negative")
+    @jakarta.validation.constraints.Digits(integer = 8, fraction = 2, message = "Move-out charge has too many digits")
+    private java.math.BigDecimal moveOutChargeAmount;
+
     /** Batch 41 (CR-57): BS (default) or AD months; fixed once the property exists. */
     private com.renterp.domain.property.entity.Property.BillingCalendar billingCalendar;
 
