@@ -178,3 +178,22 @@ Per user directive, every rule we added beyond what the spec strictly requires:
 
 `tenant_deposit_entries` and the deposit-ledger endpoints; see
 [DEVLOG_APP_INTEGRATION.md](DEVLOG_APP_INTEGRATION.md) → "V37: deposit history".
+
+
+## Batch 41 (V48, 2026-12-15): advance credit, not-yet-paid reminders, billing calendar
+
+**Advance credit (CR-44).** Money paid ahead, outside a bill. `advance_credits` rows: PENDING (a tenant's record), APPROVED, REJECTED (with a reason the tenant sees), CANCELLED (the tenant took it back while it waited).
+
+* `POST /api/v1/memberships/{id}/advance-credits {amount, method, paidOnBs, reference?, note?, proofFileId?}`: the tenant of the tenancy records it (waits for the owner; one at a time, `CREDIT_PENDING`; the owner is told, `ADVANCE_CREDIT_SENT`), or the owner records it (approved at once; the tenant is told). The date cannot be in the future; an ended tenancy takes none (`TENANCY_ENDED`).
+* `POST /api/v1/advance-credits/{id}/approve`, `/reject {reason}` (owner), `/cancel` (the tenant who sent it). `CREDIT_NOT_PENDING` once decided.
+* `GET /api/v1/memberships/{id}/advance-credits` → `{approved, used, available, pending, items}`; `GET /api/v1/properties/{id}/advance-credits/pending`.
+
+**On the next bill (CR-44, CR-15).** The credit available (approved minus what live bills took) goes on the next bill generated. It pays the deposit shortfall first: a "Deposit shortfall" line for the unpaid part of the agreed deposit, only when there is credit; that part is added to the deposit when the bills are sent ("From advance credit"), and taken back if the bills are cancelled. Then it pays the month's own charges (never below 0; older carried balances are not counted, they may change before sending). What is left carries forward to the next bill. Bills record `credit_applied_amount`, `credit_to_deposit_amount`. A cancelled bill gives its credit back by itself. The deposit never pays bills.
+
+**At move-out.** The settlement bill uses the credit first (before the advance rent); what is left is added to the refundable credit and refunded with the deposit through the existing refund flow (`credit_to_refund_amount`). The settlement bill cannot be made while a tenant's advance record waits (`CREDIT_PENDING`).
+
+**Not-yet-paid reminders (CR-32).** A property with no late fee (type NONE or no amount) has no due date: its tenants are reminded of an unpaid bill 3 and 7 days after it was sent, then every 7 days, until it is paid or carried to the next bill (`BILL_UNPAID`, daily at 10:05; follows the "payment overdue" push setting).
+
+**Billing calendar (CR-57).** `properties.billing_calendar` BS (default) or AD, set at creation (`billingCalendar`) and shown in `PropertyResponse`; not changeable after. Billing still runs on BS months.
+
+Tests: `AdvanceCreditTest`, `UnpaidReminderJobTest`.

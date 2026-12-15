@@ -121,6 +121,10 @@ public class BillCorrectionService {
                 .penaltyAmount(orig.getPenaltyAmount())
                 .adjustmentsAmount(orig.getAdjustmentsAmount().add(delta))   // keeps totalDue invariant
                 .advanceAppliedAmount(orig.getAdvanceAppliedAmount())
+                // Batch 41: the credit stays with the bill (the deposit already has its part).
+                .creditAppliedAmount(orig.getCreditAppliedAmount())
+                .creditToDepositAmount(orig.getCreditToDepositAmount())
+                .creditToRefundAmount(orig.getCreditToRefundAmount())
                 .finalBill(orig.isFinalBill())
                 .previousBalance(orig.getPreviousBalance())
                 .carriedInAmount(orig.getCarriedInAmount())

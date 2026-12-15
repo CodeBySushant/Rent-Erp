@@ -29,6 +29,9 @@ public class TenantBillResponse {
     private final BigDecimal penaltyAmount;
     private final BigDecimal adjustmentsAmount;
     private final BigDecimal advanceAppliedAmount;
+    /** Batch 41 (CR-44, CR-15): advance credit that paid the bill, and the deposit shortfall. */
+    private final BigDecimal creditAppliedAmount;
+    private final BigDecimal creditToDepositAmount;
     private final boolean finalBill;
     /** Batch 38: a move-out's settlement bill, shown as "Settlement bill" (CR-13). */
     private final boolean settlement;
@@ -80,6 +83,8 @@ public class TenantBillResponse {
         this.penaltyAmount = b.getPenaltyAmount();
         this.adjustmentsAmount = b.getAdjustmentsAmount();
         this.advanceAppliedAmount = b.getAdvanceAppliedAmount();
+        this.creditAppliedAmount = b.getCreditAppliedAmount();
+        this.creditToDepositAmount = b.getCreditToDepositAmount();
         this.finalBill = b.isFinalBill();
         this.settlement = b.isSettlement();
         this.moveOutId = b.getMoveOutId();

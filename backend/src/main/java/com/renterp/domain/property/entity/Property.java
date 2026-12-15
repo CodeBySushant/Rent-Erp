@@ -91,6 +91,16 @@ public class Property extends BaseAuditEntity {
     @Column(name = "cycle_open_days")
     private Short cycleOpenDays;
 
+    /**
+     * Batch 41 (CR-57): the calendar the property bills by, chosen when it is
+     * created and not changed after. Billing still runs on BS months for now;
+     * AD properties are marked so they can move to AD months later.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "billing_calendar", nullable = false, length = 2)
+    @Builder.Default
+    private BillingCalendar billingCalendar = BillingCalendar.BS;
+
     @Column(name = "move_out_day_chargeable", nullable = false)
     @Builder.Default
     private boolean moveOutDayChargeable = true;
@@ -201,6 +211,8 @@ public class Property extends BaseAuditEntity {
     public enum PaymentModel {
         PAY_IN_ADVANCE, PAY_AFTER_STAY
     }
+
+    public enum BillingCalendar { BS, AD }
 
     public enum PenaltyType {
         NONE, FIXED, PERCENTAGE, PER_DAY

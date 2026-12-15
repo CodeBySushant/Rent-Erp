@@ -102,6 +102,8 @@ public class PropertyService {
                 .neaTariffMode(request.getNeaTariffMode())
                 .midMonthDepartureRateMode(request.getMidMonthDepartureRateMode())
                 .billingDay(request.getBillingDay())
+                .billingCalendar(request.getBillingCalendar() == null
+                        ? com.renterp.domain.property.entity.Property.BillingCalendar.BS : request.getBillingCalendar())
                 .gracePeriodDays(request.getGracePeriodDays())
                 .paymentModelDefault(request.getPaymentModelDefault())
                 .vacancyNoticePeriodDays(request.getVacancyNoticePeriodDays())

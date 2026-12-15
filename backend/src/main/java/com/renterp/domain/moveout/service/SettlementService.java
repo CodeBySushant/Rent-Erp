@@ -126,6 +126,14 @@ public class SettlementService {
     private final NotificationService notifier;
     private final EntityManager em;
 
+    /** Batch 41 (CR-44): advance credit (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.tenantfinance.service.AdvanceCreditLedger creditLedger;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreditLedger(com.renterp.domain.tenantfinance.service.AdvanceCreditLedger creditLedger) {
+        this.creditLedger = creditLedger;
+    }
+
     public SettlementService(MoveOutRepository moveOuts, MoveOutMeterRepository closedMeters,
                              MoveOutChargeRepository charges, TenantPropertyMembershipRepository memberships,
                              TenantProfileRepository profiles, PropertyRepository properties,
@@ -196,7 +204,7 @@ public class SettlementService {
                 c.carried(), c.advanceAvailable(), rate,
                 new SettlementResponse.Preview(c.rentCharged(), c.electricity(), c.chargesTotal(), c.carried(),
                         c.rentCreditApplied(), c.advanceCredit(), c.total(), c.refundableCredit(),
-                        c.notReady() == null, c.notReady()),
+                        c.notReady() == null, c.notReady(), c.creditUsed(), c.creditLeft()),
                 bill.map(b -> new SettlementResponse.Bill(b.getId(), b.getStatus().name(), b.getTotalDue(),
                         b.getAmountPaid(), b.getBalanceDue())).orElse(null),
                 money);
@@ -384,6 +392,10 @@ public class SettlementService {
             throw ApiException.conflict("PENDING_PAYMENTS",
                     "Approve or reject the tenant's waiting payment before making the settlement bill.");
         }
+        if (creditLedger != null && creditLedger.pending(m.getId())) {
+            throw ApiException.conflict("CREDIT_PENDING",
+                    "Approve or reject the tenant's waiting advance before making the settlement bill.");
+        }
         Optional<TenantBill> draftMonthly = bills.findByMembershipIdAndStatusNot(m.getId(), TenantBill.Status.CANCELLED)
                 .stream().filter(b -> b.getStatus() == TenantBill.Status.DRAFT && !b.isSettlement()).findFirst();
         if (draftMonthly.isPresent()) {
@@ -417,9 +429,19 @@ public class SettlementService {
         for (MoveOutCharge x : c.charges()) {
             items.add(new BillLineItem(x.getDescription(), "CHARGE", null, null, x.getAmount(), null));
         }
-        if (c.refundableCredit().signum() > 0) {
+        BigDecimal rentRefundable = c.refundableCredit().subtract(c.creditLeft());
+        if (rentRefundable.signum() > 0) {
             items.add(new BillLineItem("Rent credit beyond this bill", "ADJUSTMENT", null, null,
-                    c.refundableCredit(), "refunded with the deposit"));
+                    rentRefundable, "refunded with the deposit"));
+        }
+        // Batch 41 (CR-44): advance credit pays the settlement bill; what is left is refunded.
+        BigDecimal creditAll = c.creditUsed().add(c.creditLeft());
+        if (creditAll.signum() > 0) {
+            items.add(new BillLineItem("Advance credit", "CREDIT", null, null, creditAll.negate(), null));
+        }
+        if (c.creditLeft().signum() > 0) {
+            items.add(new BillLineItem("Advance credit left", "CREDIT", null, null, c.creditLeft(),
+                    "refunded with the deposit"));
         }
         List<CarryForwardService.Carry> carried = carryForward.preview(m.getId(), CarryForwardService.ALL_MONTHS);
         items.addAll(CarryForwardService.lines(carried));
@@ -447,6 +469,8 @@ public class SettlementService {
                 .penaltyAmount(zero())
                 .adjustmentsAmount(c.rentCreditApplied().negate())
                 .advanceAppliedAmount(c.advanceCredit())
+                .creditAppliedAmount(c.creditUsed())
+                .creditToRefundAmount(c.creditLeft())
                 .finalBill(false)
                 .previousBalance(zero())
                 .carriedInAmount(CarryForwardService.sum(carried))
@@ -553,7 +577,8 @@ public class SettlementService {
     record Computed(List<MoveOutRules.RentLine> rent, List<MeterCalc> meters, List<MoveOutCharge> charges,
                     BigDecimal rentCharged, BigDecimal rentCreditApplied, BigDecimal electricity,
                     BigDecimal chargesTotal, BigDecimal carried, BigDecimal advanceAvailable,
-                    BigDecimal advanceCredit, BigDecimal refundableCredit, BigDecimal total, String notReady) {}
+                    BigDecimal advanceCredit, BigDecimal refundableCredit, BigDecimal total, String notReady,
+                    BigDecimal creditUsed, BigDecimal creditLeft) {}
 
     private Computed compute(MoveOut mo, TenantPropertyMembership m, Property p, BigDecimal rate) {
         String vacate = mo.getPlannedMoveOutBs();
@@ -619,10 +644,19 @@ public class SettlementService {
             creditApplied = rentCredit.subtract(refundableCredit);
             due = zero();
         }
+        // Batch 41 (CR-44): advance credit pays first; what is left is refunded with the deposit.
+        BigDecimal credit = creditLedger == null ? zero() : creditLedger.available(m.getId());
+        if (live.isPresent()) {
+            credit = credit.add(live.get().creditUsed());
+        }
+        BigDecimal creditUsed = credit.min(due).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal creditLeft = credit.subtract(creditUsed).setScale(2, RoundingMode.HALF_UP);
+        due = due.subtract(creditUsed);
+        refundableCredit = refundableCredit.add(creditLeft);
         BigDecimal advanceCredit = advance.min(due);
         BigDecimal total = due.subtract(advanceCredit).setScale(2, RoundingMode.HALF_UP);
         return new Computed(rent, meterCalcs, adhoc, rentCharged, creditApplied, elec, adhocTotal, carried, advance,
-                advanceCredit, refundableCredit, total, notReady);
+                advanceCredit, refundableCredit, total, notReady, creditUsed, creditLeft);
     }
 
     /** The live monthly bills with rent, as the days each charged rent for. */

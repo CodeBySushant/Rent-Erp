@@ -97,6 +97,17 @@ public class BillingRunService {
         this.settlementService = settlementService;
     }
 
+    /** Batch 41 (CR-44, CR-15): advance credit and the deposit (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.tenantfinance.service.AdvanceCreditLedger creditLedger;
+    private com.renterp.domain.tenantfinance.service.DepositLedgerService depositLedger;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCredit(com.renterp.domain.tenantfinance.service.AdvanceCreditLedger creditLedger,
+                   com.renterp.domain.tenantfinance.service.DepositLedgerService depositLedger) {
+        this.creditLedger = creditLedger;
+        this.depositLedger = depositLedger;
+    }
+
     /**
      * Batch 38: before a monthly run, tenancies whose vacate date has come end
      * (they are not billed for days after it), and a tenant who left inside the
@@ -551,6 +562,31 @@ public class BillingRunService {
                     .add(carriedAmt)
                     .setScale(2, RoundingMode.HALF_UP);
 
+            // Batch 41 (CR-44, CR-15): approved advance credit pays the deposit
+            // shortfall line first, then this month's own charges; the rest waits
+            // for the next bill. The shortfall goes into the deposit when the run is sent.
+            com.renterp.domain.tenantfinance.service.AdvanceCreditLedger.Use credit =
+                    com.renterp.domain.tenantfinance.service.AdvanceCreditLedger.use(BigDecimal.ZERO,
+                            BigDecimal.ZERO, BigDecimal.ZERO);
+            if (creditLedger != null) {
+                BigDecimal available = creditLedger.available(mid);
+                if (available.signum() > 0) {
+                    BigDecimal shortfall = depositLedger == null ? BigDecimal.ZERO : depositLedger.shortfall(mid);
+                    credit = com.renterp.domain.tenantfinance.service.AdvanceCreditLedger.use(available, shortfall,
+                            totalDue.subtract(carriedAmt));
+                    if (credit.toDeposit().signum() > 0) {
+                        items.add(new BillLineItem("Deposit shortfall", "DEPOSIT_SHORTFALL", null, null,
+                                credit.toDeposit(), "unpaid part of the agreed deposit"));
+                    }
+                    if (credit.total().signum() > 0) {
+                        items.add(new BillLineItem("Advance credit", "CREDIT", null, null, credit.total().negate(),
+                                credit.left().signum() > 0
+                                        ? "Rs " + credit.left().toPlainString() + " left for the next bill" : null));
+                    }
+                    totalDue = totalDue.subtract(credit.toBill()).setScale(2, RoundingMode.HALF_UP);
+                }
+            }
+
             String dueDate = BsCalendar.addDays(req.getGeneratedAtBs(), property.getGracePeriodDays());
 
             TenantBill bill = TenantBill.builder()
@@ -570,6 +606,8 @@ public class BillingRunService {
                     .penaltyAmount(penaltyAmt)
                     .adjustmentsAmount(adjNet)
                     .advanceAppliedAmount(advanceApplied)
+                    .creditAppliedAmount(credit.toBill())
+                    .creditToDepositAmount(credit.toDeposit())
                     .finalBill(ctx.finalBill())
                     .previousBalance(previousBalance)
                     .carriedInAmount(carriedAmt)
@@ -868,6 +906,8 @@ public class BillingRunService {
             // Batch 32: move the tenant's older unpaid balances onto this bill (locks them).
             carryForward.carryInto(b);
             b.setStatus(TenantBill.Status.ISSUED);
+            // Batch 41 (CR-15): the advance credit that paid the deposit shortfall goes into the deposit.
+            fillDeposit(b);
             tenantBillRepository.save(b);
         }
         run.setStatus(Status.CONFIRMED);
@@ -882,6 +922,23 @@ public class BillingRunService {
                     "BILL", b.getId());
         }
         return BillingRunResponse.from(run);
+    }
+
+    /**
+     * Batch 41 (CR-15): puts the bill's deposit-shortfall credit into the
+     * deposit. If less fits now (the deposit changed since the draft), the bill
+     * keeps only what fitted and the rest of the credit is free again.
+     */
+    void fillDeposit(TenantBill b) {
+        BigDecimal want = b.getCreditToDepositAmount();
+        if (depositLedger == null || want == null || want.signum() <= 0) {
+            return;
+        }
+        BigDecimal fitted = depositLedger.fillFromCredit(b.getMembershipId(), want, BsCalendar.today(),
+                "From advance credit (" + b.getBillingMonthBs() + " bill)");
+        if (fitted.compareTo(want) < 0) {
+            b.setCreditToDepositAmount(fitted.setScale(2, RoundingMode.HALF_UP));
+        }
     }
 
     // ── Cancel ───────────────────────────────────────────────────────────────
@@ -913,6 +970,13 @@ public class BillingRunService {
             if (b.getStatus() == TenantBill.Status.ISSUED) {
                 carryForward.reverseInto(b, "Billing run " + runId + " cancelled"
                         + (req != null && req.getReason() != null ? ": " + req.getReason() : ""));
+                // Batch 41: advance credit put into the deposit comes back; the credit itself
+                // is free again because the bill no longer counts.
+                if (depositLedger != null && b.getCreditToDepositAmount() != null
+                        && b.getCreditToDepositAmount().signum() > 0) {
+                    depositLedger.takeBackCredit(b.getMembershipId(), b.getCreditToDepositAmount(), BsCalendar.today(),
+                            "Bills for " + b.getBillingMonthBs() + " cancelled: advance credit back");
+                }
             }
             b.setStatus(TenantBill.Status.CANCELLED);
             tenantBillRepository.save(b);

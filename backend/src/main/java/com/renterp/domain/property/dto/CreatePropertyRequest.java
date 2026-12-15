@@ -59,6 +59,9 @@ public class CreatePropertyRequest {
     @Max(value = 32, message = "Billing day must be between 1 and 32")
     private short billingDay = 1;
 
+    /** Batch 41 (CR-57): BS (default) or AD months; fixed once the property exists. */
+    private com.renterp.domain.property.entity.Property.BillingCalendar billingCalendar;
+
     @Min(value = 0, message = "Grace period days cannot be negative")
     @Max(value = 90, message = "Grace period days must not exceed 90")
     private short gracePeriodDays = 7;
