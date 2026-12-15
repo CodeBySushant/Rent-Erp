@@ -117,7 +117,7 @@ public class MoveOut extends BaseAuditEntity {
 
     /** A, B or C (CR-22/27, CR-47), set when the move-out is approved. */
     @Enumerated(EnumType.STRING)
-    @Column(length = 1)
+    @Column(length = 1, columnDefinition = "varchar(1)")
     private Path path;
 
     /** The property's notice period when the move-out was asked, and how many days short it was. */
