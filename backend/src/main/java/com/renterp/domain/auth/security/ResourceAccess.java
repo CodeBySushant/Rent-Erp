@@ -264,6 +264,11 @@ public class ResourceAccess {
         });
     }
 
+    /** Batch 41: true when the membership is the caller's own tenancy. */
+    public boolean isOwnMembership(UUID membershipId) {
+        return memberships.findById(membershipId).map(m -> isSelfProfile(m.getTenantProfileId())).orElse(false);
+    }
+
     /**
      * Membership / join-request lists: by property (property access), or by
      * tenant profile when it is the caller's own; otherwise a property is required.

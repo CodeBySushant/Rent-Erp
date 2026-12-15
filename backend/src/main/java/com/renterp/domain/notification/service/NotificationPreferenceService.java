@@ -64,6 +64,7 @@ public class NotificationPreferenceService {
     static boolean pushAllowed(NotificationPreferences p, Type type) {
         return switch (type) {
             case BILL_ISSUED -> p.isPushRentReminders();
+            case BILL_UNPAID -> p.isPushPaymentOverdue();
             case PAYMENT_RECORDED, PAYMENT_PROOF_WAITING, PAYMENT_APPROVED, PAYMENT_REJECTED ->
                     p.isPushPaymentReceived();
             case JOIN_REQUESTED, JOIN_ACCEPTED, JOIN_REJECTED -> p.isPushNewTenant();

@@ -98,6 +98,34 @@ public class TenantBill extends BaseAuditEntity {
     @Builder.Default
     private BigDecimal advanceAppliedAmount = BigDecimal.ZERO;
 
+    /** Batch 41 (CR-44): advance credit that paid this bill. */
+    @Column(name = "credit_applied_amount", nullable = false, precision = 10, scale = 2)
+    @Builder.Default
+    private BigDecimal creditAppliedAmount = BigDecimal.ZERO;
+
+    /**
+     * Batch 41 (CR-15): advance credit that paid the deposit shortfall line on
+     * this bill. Added to the deposit when the bill is sent; taken back if the
+     * bill is cancelled.
+     */
+    @Column(name = "credit_to_deposit_amount", nullable = false, precision = 10, scale = 2)
+    @Builder.Default
+    private BigDecimal creditToDepositAmount = BigDecimal.ZERO;
+
+    /** Batch 41: on a settlement bill, advance credit left over, refunded with the deposit. */
+    @Column(name = "credit_to_refund_amount", nullable = false, precision = 10, scale = 2)
+    @Builder.Default
+    private BigDecimal creditToRefundAmount = BigDecimal.ZERO;
+
+    /** Batch 41: all the advance credit this bill took (paid, to the deposit, to the refund). */
+    public BigDecimal creditUsed() {
+        return nz(creditAppliedAmount).add(nz(creditToDepositAmount)).add(nz(creditToRefundAmount));
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
     /** The bill for the month of an approved move-out: the unused advance pays its rent (V34). */
     @Column(name = "is_final_bill", nullable = false)
     @Builder.Default

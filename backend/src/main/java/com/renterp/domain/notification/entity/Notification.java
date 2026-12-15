@@ -98,7 +98,12 @@ public class Notification extends BaseAuditEntity {
         DEPOSIT_REFUND_REJECTED("Deposit refund rejected"),
         ROOM_CHANGED("Your rooms changed"),
         SUPPORT_TICKET_RESOLVED("Support replied"),
-        AGREEMENT_ADDED("Agreement added");
+        AGREEMENT_ADDED("Agreement added"),
+        // Batch 41
+        BILL_UNPAID("Bill not yet paid"),
+        ADVANCE_CREDIT_SENT("Advance to approve"),
+        ADVANCE_CREDIT_APPROVED("Advance approved"),
+        ADVANCE_CREDIT_REJECTED("Advance rejected");
 
         public final String title;
 

@@ -41,7 +41,8 @@ public record SettlementResponse(UUID moveOutId, UUID membershipId, String tenan
     /** What the settlement bill will be with the current choices (before it is generated). */
     public record Preview(BigDecimal rentCharged, BigDecimal electricity, BigDecimal charges, BigDecimal carried,
                           BigDecimal rentCredit, BigDecimal advanceCredit, BigDecimal total,
-                          BigDecimal refundableCredit, boolean ready, String notReadyReason) {}
+                          BigDecimal refundableCredit, boolean ready, String notReadyReason,
+                          BigDecimal creditUsed, BigDecimal creditLeft) {}
 
     public record Bill(UUID id, String status, BigDecimal totalDue, BigDecimal amountPaid, BigDecimal balanceDue) {}
 

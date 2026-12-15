@@ -63,7 +63,15 @@ final class NotificationText {
             Map.entry(Type.SUPPORT_TICKET_RESOLVED, new String[]{"Support replied", "सहायता टीम ने जवाब दिया",
                     "सहायता टोलीले जवाफ दियो"}),
             Map.entry(Type.AGREEMENT_ADDED, new String[]{"Agreement added", "किराया अनुबंध जोड़ा गया",
-                    "भाडा सम्झौता थपियो"}));
+                    "भाडा सम्झौता थपियो"}),
+            Map.entry(Type.BILL_UNPAID, new String[]{"Bill not yet paid", "बिल अभी तक नहीं चुकाया गया",
+                    "बिल अझै तिरिएको छैन"}),
+            Map.entry(Type.ADVANCE_CREDIT_SENT, new String[]{"Advance to approve", "अग्रिम राशि स्वीकृत करें",
+                    "अग्रिम रकम स्वीकृत गर्नुहोस्"}),
+            Map.entry(Type.ADVANCE_CREDIT_APPROVED, new String[]{"Advance approved", "अग्रिम राशि स्वीकृत",
+                    "अग्रिम रकम स्वीकृत भयो"}),
+            Map.entry(Type.ADVANCE_CREDIT_REJECTED, new String[]{"Advance rejected", "अग्रिम राशि अस्वीकार",
+                    "अग्रिम रकम अस्वीकार गरियो"}));
 
     // Whole parts.
     private static final Map<String, String[]> WORDS = Map.ofEntries(
@@ -75,7 +83,8 @@ final class NotificationText {
             Map.entry("approved", new String[]{"स्वीकृत", "स्वीकृत"}),
             Map.entry("rejected", new String[]{"अस्वीकृत", "अस्वीकृत"}),
             Map.entry("completed", new String[]{"पूर्ण", "पूरा भयो"}),
-            Map.entry("cancelled", new String[]{"रद्द", "रद्द"}));
+            Map.entry("cancelled", new String[]{"रद्द", "रद्द"}),
+            Map.entry("next bill", new String[]{"अगला बिल", "अर्को बिल"}));
 
     // Leading words of a part ("due 2082-06-10").
     private static final Map<String, String[]> PREFIXES = Map.ofEntries(

@@ -57,6 +57,8 @@ public class PropertyResponse {
     /** Batch 40 (CR-53): days before the bill date the cycle opens (the default when not set). */
     private final int cycleOpenDays;
     private final boolean cycleOpenDaysDefault;
+    /** Batch 41 (CR-57): BS or AD, chosen at creation. */
+    private final String billingCalendar;
     private final boolean active;
     private final String joinCode;
     /** Batch 33: {@code /api/v1/files/{id}/content} of the property photo, or null (app shows a stock picture). */
@@ -98,6 +100,7 @@ public class PropertyResponse {
         this.moveDayTaskDays = property.getMoveDayTaskDays();
         this.cycleOpenDays = com.renterp.domain.meterreading.service.ReadingDueService.openDaysOf(property);
         this.cycleOpenDaysDefault = property.getCycleOpenDays() == null;
+        this.billingCalendar = property.getBillingCalendar() == null ? "BS" : property.getBillingCalendar().name();
         this.active = property.isActive();
         this.joinCode = property.getJoinCode();
         this.imageUrl = property.getImageFileId() == null ? null

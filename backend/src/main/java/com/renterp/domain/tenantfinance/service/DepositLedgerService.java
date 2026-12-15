@@ -148,6 +148,66 @@ public class DepositLedgerService {
         return ledger(membershipId);
     }
 
+    // ── Batch 41 (CR-15): advance credit fills the deposit shortfall ─────
+
+    /** What is still to collect of the deposit, or 0 when nothing is agreed or it can no longer change. */
+    @Transactional(readOnly = true)
+    public BigDecimal shortfall(UUID membershipId) {
+        TenantPropertyMembership m = memberships.findById(membershipId).orElse(null);
+        if (m == null || m.getAgreedDepositAmount() == null) {
+            return BigDecimal.ZERO;
+        }
+        Optional<TenantDeposit> d = deposits.findByMembershipId(membershipId);
+        if (!editable(m.getStatus(), d.map(TenantDeposit::getStatus).orElse(null))) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal r = remaining(m.getAgreedDepositAmount(), d.map(TenantDeposit::getAmount).orElse(BigDecimal.ZERO));
+        return r == null ? BigDecimal.ZERO : r;
+    }
+
+    /**
+     * A sent bill's advance credit pays the deposit shortfall: added to what was
+     * collected, never above the agreed amount. Returns what fitted.
+     */
+    @Transactional
+    public BigDecimal fillFromCredit(UUID membershipId, BigDecimal amount, String dateBs, String note) {
+        if (amount == null || amount.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal fit = amount.min(shortfall(membershipId));
+        if (fit.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        TenantDeposit d = heldOrNew(membershipId, dateBs);
+        d.setAmount(d.getAmount().add(fit));
+        deposits.saveAndFlush(d);
+        entries.save(TenantDepositEntry.builder()
+                .membershipId(membershipId).kind(Kind.RECEIVED).amount(fit)
+                .dateBs(dateBs).note(note).build());
+        log.info("Deposit received from advance credit - membership: {}, amount: {}", membershipId, fit);
+        return fit;
+    }
+
+    /** A cancelled bill gives back the advance credit it put into the deposit. */
+    @Transactional
+    public void takeBackCredit(UUID membershipId, BigDecimal amount, String dateBs, String note) {
+        if (amount == null || amount.signum() <= 0) {
+            return;
+        }
+        deposits.findByMembershipId(membershipId).ifPresent(d -> {
+            BigDecimal back = amount.min(d.getAmount());
+            if (back.signum() <= 0) {
+                return;
+            }
+            d.setAmount(d.getAmount().subtract(back));
+            deposits.saveAndFlush(d);
+            entries.save(TenantDepositEntry.builder()
+                    .membershipId(membershipId).kind(Kind.CORRECTION).amount(back.negate())
+                    .dateBs(dateBs).note(note).build());
+            log.info("Deposit from advance credit taken back - membership: {}, amount: {}", membershipId, back);
+        });
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     private TenantPropertyMembership requireMembership(UUID id) {
