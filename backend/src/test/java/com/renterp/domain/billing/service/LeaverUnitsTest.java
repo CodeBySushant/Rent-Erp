@@ -14,11 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Batch 38: the monthly run never bills the stayers for a leaver's part
- * (CR-49, CR-61, MR-010). Window (2083-03-31, 2083-04-31], 31 days.
+ * (CR-49, CR-61, MR-010). Window (2083-03-32, 2083-04-31], 31 days.
  */
 class LeaverUnitsTest {
 
-    private static final String FROM = "2083-03-31";
+    private static final String FROM = "2083-03-32";
     private static final String TO = "2083-04-31";
     private final UUID stayer = UUID.randomUUID();
 
