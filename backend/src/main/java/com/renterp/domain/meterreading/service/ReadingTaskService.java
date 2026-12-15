@@ -225,12 +225,24 @@ public class ReadingTaskService {
      */
     @Transactional
     public Optional<ReadingTask> openClosing(UUID propertyId, UUID meterId, UUID membershipId, String vacateBs) {
-        Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId,
-                ReadingTask.Kind.MOVE_OUT_CLOSING, vacateBs, ReadingTask.LIVE);
+        return openMoveDay(propertyId, meterId, membershipId, vacateBs, ReadingTask.Kind.MOVE_OUT_CLOSING);
+    }
+
+    /**
+     * Batch 39: opens a move-day reading task (a move-out's closing reading or
+     * a room change's reading, CR-54) of one meter and date. A live task of
+     * either kind on the same meter and date is shared (MR-008); a done or
+     * expired one means the reading for that date was already dealt with.
+     */
+    @Transactional
+    public Optional<ReadingTask> openMoveDay(UUID propertyId, UUID meterId, UUID membershipId, String vacateBs,
+                                             ReadingTask.Kind kind) {
+        Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(meterId,
+                ReadingTask.MOVE_DAY, vacateBs, ReadingTask.LIVE);
         if (live.isPresent()) {
             return live;
         }
-        if (tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId, ReadingTask.Kind.MOVE_OUT_CLOSING,
+        if (tasks.findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(meterId, ReadingTask.MOVE_DAY,
                 vacateBs, java.util.EnumSet.of(Status.DONE, Status.EXPIRED)).isPresent()) {
             return Optional.empty();
         }
@@ -244,24 +256,28 @@ public class ReadingTaskService {
                 .propertyId(propertyId)
                 .meterId(meterId)
                 .membershipId(membershipId)
-                .kind(ReadingTask.Kind.MOVE_OUT_CLOSING)
+                .kind(kind)
                 .moveInBs(vacateBs)
                 .expiresOnBs(expires)
                 .build());
-        log.info("Closing reading task opened - meter: {}, membership: {}, vacate: {}", meterId, membershipId,
-                vacateBs);
-        notifier.toTenant(membershipId, Notification.Type.READING_DUE,
-                "Closing meter reading · " + meter.getLabel() + " · " + vacateBs, "READING_TASK", t.getId());
-        notifier.toPropertyStaff(propertyId, Notification.Type.READING_DUE,
-                "Closing meter reading · " + meter.getLabel() + " · " + vacateBs, "READING_TASK", t.getId());
+        log.info("Move-day reading task opened - kind: {}, meter: {}, membership: {}, date: {}", kind, meterId,
+                membershipId, vacateBs);
+        String title = (kind == ReadingTask.Kind.ROOM_CHANGE ? "Room change meter reading · "
+                : "Closing meter reading · ") + meter.getLabel() + " · " + vacateBs;
+        notifier.toTenant(membershipId, Notification.Type.READING_DUE, title, "READING_TASK", t.getId());
+        notifier.toPropertyStaff(propertyId, Notification.Type.READING_DUE, title, "READING_TASK", t.getId());
         return Optional.of(t);
     }
 
     /** The move-out was cancelled or replaced: its untouched closing task closes (REPLACED). */
     @Transactional
     public void closeClosing(UUID meterId, String vacateBs) {
-        tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId, ReadingTask.Kind.MOVE_OUT_CLOSING, vacateBs,
+        tasks.findFirstByMeterIdAndKindInAndMoveInBsAndStatusIn(meterId, ReadingTask.MOVE_DAY, vacateBs,
                 ReadingTask.LIVE).ifPresent(t -> {
+            // Batch 39 (MR-008): a room change on the same meter and date still needs it.
+            if (usedByRoomChange(t.getId())) {
+                return;
+            }
             if (t.getReadingId() != null) {
                 readings.findById(t.getReadingId())
                         .filter(r -> r.getStatus() == ReadingStatus.PENDING)
@@ -312,6 +328,16 @@ public class ReadingTaskService {
                 found.putIfAbsent(t.getId(), t);
             }
         }
+        // Batch 39: the move-day tasks of this tenant's room changes (one may be
+        // a leaver's closing task on the same meter and date, MR-008).
+        for (ReadingTask t : em.createQuery("""
+                select t from ReadingTask t, RoomChangeMeter c, RoomChange rc
+                where c.taskId = t.id and rc.id = c.roomChangeId and rc.membershipId in :mids
+                  and t.status in :live
+                """, ReadingTask.class).setParameter("mids", mids).setParameter("live", ReadingTask.LIVE)
+                .getResultList()) {
+            found.putIfAbsent(t.getId(), t);
+        }
         return found.values().stream()
                 .map(this::refresh).filter(t -> ReadingTask.LIVE.contains(t.getStatus()))
                 .map(this::response).toList();
@@ -332,8 +358,8 @@ public class ReadingTaskService {
         }
         Set<UUID> rooms = currentRoomIds(membershipId);
         List<ReadingTask> out = new ArrayList<>();
-        for (ReadingTask t : tasks.findByPropertyIdAndKindAndMoveInBsAndStatusIn(m.getPropertyId(),
-                ReadingTask.Kind.MOVE_OUT_CLOSING, dates.get(0), ReadingTask.LIVE)) {
+        for (ReadingTask t : tasks.findByPropertyIdAndKindInAndMoveInBsAndStatusIn(m.getPropertyId(),
+                ReadingTask.MOVE_DAY, dates.get(0), ReadingTask.LIVE)) {
             boolean covers = coverage.findActiveAsOf(t.getMeterId(), BsCalendar.today()).stream()
                     .map(MeterRoomCoverage::getRoomId).anyMatch(rooms::contains);
             if (covers) {
@@ -363,7 +389,7 @@ public class ReadingTaskService {
             throw ApiException.conflict("TASK_NOT_OPEN", "This reading has already been sent.");
         }
         String today = BsCalendar.today();
-        boolean closing = t.getKind() == ReadingTask.Kind.MOVE_OUT_CLOSING;
+        boolean closing = ReadingTask.MOVE_DAY.contains(t.getKind());
         if (!closing && today.compareTo(t.getMoveInBs()) < 0) {
             throw ApiException.badRequest("BEFORE_MOVE_IN", "This reading can be entered from the move-in date, "
                     + t.getMoveInBs() + ".");
@@ -371,7 +397,8 @@ public class ReadingTaskService {
         Meter meter = meters.findById(t.getMeterId())
                 .filter(m -> m.isActive() && m.getStatus() == MeterStatus.ACTIVE)
                 .orElseThrow(() -> ApiException.conflict("METER_INACTIVE", "This meter is no longer in use."));
-        boolean byTenant = closing ? isLeaver(t, user) : isNewcomer(t, user);
+        boolean byTenant = closing ? isLeaver(t, user) || isNewcomer(t, user) || isRoomChanger(t, user)
+                : isNewcomer(t, user);
         if (!byTenant) {
             access.meter(t.getMeterId(), ResourceAccess.Level.WRITE);
         }
@@ -412,7 +439,7 @@ public class ReadingTaskService {
             t.setStatus(Status.DONE);
             t.setClosedAt(Instant.now());
         }
-        log.info("Skipped-meter reading - task: {}, by tenant: {}, value: {}", t.getId(), byTenant,
+        log.info("Task reading - kind: {}, task: {}, by tenant: {}, value: {}", t.getKind(), t.getId(), byTenant,
                 req.getReadingValue());
         return response(tasks.save(t));
     }
@@ -568,6 +595,22 @@ public class ReadingTaskService {
             }
         }
         return false;
+    }
+
+    /** Batch 39: the caller's room change uses this task. */
+    private boolean isRoomChanger(ReadingTask t, AuthUser user) {
+        Optional<TenantProfile> profile = profiles.findByUserId(user.userId());
+        return profile.isPresent() && em.createQuery("""
+                select count(c) from RoomChangeMeter c, RoomChange rc, TenantPropertyMembership m
+                where c.taskId = :task and rc.id = c.roomChangeId and m.id = rc.membershipId
+                  and m.tenantProfileId = :pid
+                """, Long.class).setParameter("task", t.getId()).setParameter("pid", profile.get().getId())
+                .getSingleResult() > 0;
+    }
+
+    private boolean usedByRoomChange(UUID taskId) {
+        return em.createQuery("select count(c) from RoomChangeMeter c where c.taskId = :task", Long.class)
+                .setParameter("task", taskId).getSingleResult() > 0;
     }
 
     /** The task's newcomer is the caller. */

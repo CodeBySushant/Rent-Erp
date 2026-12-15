@@ -58,6 +58,8 @@ final class NotificationText {
                     "जमा राशि वापसी स्वीकृत", "धरौटी फिर्ता स्वीकृत भयो"}),
             Map.entry(Type.DEPOSIT_REFUND_REJECTED, new String[]{"Deposit refund rejected",
                     "जमा राशि वापसी अस्वीकार", "धरौटी फिर्ता अस्वीकार गरियो"}),
+            Map.entry(Type.ROOM_CHANGED, new String[]{"Your rooms changed", "आपके कमरे बदले गए",
+                    "तपाईंको कोठा परिवर्तन भयो"}),
             Map.entry(Type.SUPPORT_TICKET_RESOLVED, new String[]{"Support replied", "सहायता टीम ने जवाब दिया",
                     "सहायता टोलीले जवाफ दियो"}),
             Map.entry(Type.AGREEMENT_ADDED, new String[]{"Agreement added", "किराया अनुबंध जोड़ा गया",
