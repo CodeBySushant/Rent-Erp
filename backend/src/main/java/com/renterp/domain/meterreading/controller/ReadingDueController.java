@@ -34,6 +34,14 @@ public class ReadingDueController {
         return ResponseEntity.ok(ApiResponse.success("Readings due fetched", service.dueForProperty(propertyId)));
     }
 
+    // ── GET /api/v1/properties/{propertyId}/billing-cycle (batch 40, CR-53) ──────
+    @GetMapping("/api/v1/properties/{propertyId}/billing-cycle")
+    public ResponseEntity<ApiResponse<com.renterp.domain.meterreading.dto.BillingCycleResponse>> cycle(
+            @PathVariable UUID propertyId) {
+        access.property(propertyId, ResourceAccess.Level.READ);
+        return ResponseEntity.ok(ApiResponse.success("Bill cycle fetched", service.billingCycle(propertyId)));
+    }
+
     // ── GET /api/v1/me/meters ────────────────────────────────────────────────────
     @GetMapping("/api/v1/me/meters")
     public ResponseEntity<ApiResponse<List<ReadingDueResponse>>> myMeters() {

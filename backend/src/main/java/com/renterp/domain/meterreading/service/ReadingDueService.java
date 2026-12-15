@@ -2,6 +2,7 @@ package com.renterp.domain.meterreading.service;
 
 import com.renterp.domain.notification.entity.Notification;
 import com.renterp.domain.notification.service.NotificationService;
+import com.renterp.domain.property.entity.Property;
 import com.renterp.common.exception.ApiException;
 import com.renterp.common.util.BsCalendar;
 import com.renterp.domain.auth.security.AccessGuard;
@@ -103,9 +104,20 @@ public class ReadingDueService {
         this.notifier = notifier;
     }
 
+    /** Batch 40: the monthly reading tasks (set by Spring; null in plain unit tests). */
+    private MonthlyTaskService monthlyTasks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMonthlyTasks(MonthlyTaskService monthlyTasks) {
+        this.monthlyTasks = monthlyTasks;
+    }
+
     /** Owner: every active meter of the property and its state this month. */
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ReadingDueResponse> dueForProperty(UUID propertyId) {
+        if (monthlyTasks != null) {
+            monthlyTasks.sync(propertyId);
+        }
         Window w = window(propertyId);
         Set<UUID> occupied = occupiedRooms(propertyId);
         Set<UUID> tenants = activeProfiles(propertyId);
@@ -115,7 +127,7 @@ public class ReadingDueService {
     }
 
     /** Tenant: the meters of their active tenancies, with whether they may read each. */
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ReadingDueResponse> myMeters() {
         AuthUser user = guard.requireUser();
         Optional<TenantProfile> profile = profiles.findByUserId(user.userId());
@@ -124,6 +136,9 @@ public class ReadingDueService {
         }
         List<ReadingDueResponse> out = new ArrayList<>();
         for (TenantPropertyMembership m : activeMemberships(profile.get().getId())) {
+            if (monthlyTasks != null) {
+                monthlyTasks.sync(m.getPropertyId());
+            }
             Window w = window(m.getPropertyId());
             Set<UUID> myRooms = currentRooms(m.getId());
             for (Meter meter : activeMeters(m.getPropertyId())) {
@@ -406,25 +421,63 @@ public class ReadingDueService {
      * property (its billing day decides), instead of the calendar month. A
      * reading dated on or after it counts as "this period's" reading.
      */
+    /** Batch 40 (CR-53): the property's bill cycle today. */
+    public static Window cycleOf(Property p, String today) {
+        return Window.of(today, p.getBillingDay(), openDaysOf(p));
+    }
+
+    /** Batch 40 (CR-53): the property's current bill cycle. */
+    @Transactional(readOnly = true)
+    public com.renterp.domain.meterreading.dto.BillingCycleResponse billingCycle(UUID propertyId) {
+        Property p = properties.findById(propertyId)
+                .orElseThrow(() -> ApiException.notFound("PROPERTY_NOT_FOUND", "Property not found."));
+        Window w = cycleOf(p, BsCalendar.today());
+        return new com.renterp.domain.meterreading.dto.BillingCycleResponse(w.opens(), w.close(), w.isOpen(),
+                openDaysOf(p), p.getCycleOpenDays() == null || p.getCycleOpenDays() <= 0);
+    }
+
     private Window window(UUID propertyId) {
-        int billingDay = properties.findById(propertyId).map(p -> (int) p.getBillingDay()).orElse(1);
-        return Window.of(BsCalendar.today(), billingDay);
+        Property p = properties.findById(propertyId).orElse(null);
+        int billingDay = p == null ? 1 : p.getBillingDay();
+        return Window.of(BsCalendar.today(), billingDay, p == null ? DEFAULT_OPEN_DAYS_METERED : openDaysOf(p));
+    }
+
+    /** Batch 40 (CR-53): the default cycle start for sub-meters and for everything else. */
+    public static final int DEFAULT_OPEN_DAYS_METERED = 3;
+    public static final int DEFAULT_OPEN_DAYS_FIXED = 1;
+
+    /**
+     * Batch 40 (CR-53): how many days before the bill date the property's bill
+     * cycle opens: its own setting, else 3 for sub-meters and 1 otherwise.
+     */
+    public static int openDaysOf(Property p) {
+        Short own = p.getCycleOpenDays();
+        if (own != null && own > 0) {
+            return own;
+        }
+        return p.getElectricityBillingMode() == Property.ElectricityBillingMode.SUB_METERED
+                ? DEFAULT_OPEN_DAYS_METERED : DEFAULT_OPEN_DAYS_FIXED;
     }
 
     /**
      * Batch 30: the reading period today is in, {@code (openAfter, close]}. A
      * reading dated in it is "this period's" reading and goes on the bill of the
      * period that closes on {@code close} (the bill date). Tenants may submit from
-     * {@code opens} ({@value BsCalendar#READING_WINDOW_DAYS} days before) to it.
+     * {@code opens} (the cycle start, {@code openDays} before it, CR-53) to it.
      */
-    record Window(String today, String openAfter, String close, String opens) {
-        static Window of(String today, int billingDay) {
+    public record Window(String today, String openAfter, String close, String opens) {
+        public static Window of(String today, int billingDay, int openDays) {
             String[] w = BsCalendar.readingWindowOf(today, billingDay);
-            String opens = BsCalendar.addDays(w[1], -BsCalendar.READING_WINDOW_DAYS);
+            String opens = BsCalendar.addDays(w[1], -Math.max(0, openDays));
             if (opens.compareTo(w[0]) <= 0) {
                 opens = BsCalendar.addDays(w[0], 1);
             }
             return new Window(today, w[0], w[1], opens);
+        }
+
+        /** True once the bill cycle has opened (CR-53). */
+        public boolean isOpen() {
+            return today.compareTo(opens) >= 0;
         }
 
         /** Null while tenants may submit, else when they can. */
@@ -475,7 +528,11 @@ public class ReadingDueService {
                 rejected.map(MeterReadingRejection::getReason).orElse(null),
                 rejected.map(MeterReadingRejection::getReadingValue).orElse(null),
                 vacant,
-                pathCClosing(m, w).orElse(null));
+                pathCClosing(m, w).orElse(null),
+                monthlyTasks == null ? null
+                        : monthlyTasks.taskOf(m.getId(), w.close()).map(t -> t.getStatus().name()).orElse(null),
+                now.filter(r -> r.getStatus() == ReadingStatus.PENDING)
+                        .flatMap(readingService::olderWaiting).map(MeterReading::getReadingDateBs).orElse(null));
     }
 
     /** The meter's BILLING_RUN reading (pending or confirmed) of this reading period, if any. */

@@ -80,6 +80,13 @@ public class TenantBillController {
                 .body(ApiResponse.success("Adjustment recorded", adjustmentService.create(mid, req)));
     }
 
+    // Batch 40: remove a one-off charge that is not on a bill yet.
+    @DeleteMapping("/api/v1/adjustments/{id}")
+    public ResponseEntity<ApiResponse<AdjustmentResponse>> cancelAdjustment(@PathVariable UUID id) {
+        access.membership(adjustmentService.membershipOf(id), ResourceAccess.Level.WRITE);
+        return ResponseEntity.ok(ApiResponse.success("Adjustment removed", adjustmentService.cancel(id)));
+    }
+
     @GetMapping("/api/v1/memberships/{mid}/adjustments")
     public ResponseEntity<ApiResponse<List<AdjustmentResponse>>> listAdjustments(@PathVariable UUID mid) {
         access.membership(mid, ResourceAccess.Level.READ);

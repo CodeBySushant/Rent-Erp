@@ -121,7 +121,7 @@ class ReadingTaskServiceTest {
         assertThat(t.getStatus()).isEqualTo(Status.OPEN);
         assertThat(t.getKind()).isEqualTo(ReadingTask.Kind.MOVE_IN_SKIPPED);
         assertThat(t.getMoveInBs()).isEqualTo(today);
-        assertThat(t.getExpiresOnBs()).isEqualTo(ReadingTaskService.expiresFor(today, 1));
+        assertThat(t.getExpiresOnBs()).isEqualTo(ReadingTaskService.expiresFor(today, 1, 1));
         assertThat(t.getExpiresOnBs()).isGreaterThan(today);
     }
 
@@ -173,14 +173,13 @@ class ReadingTaskServiceTest {
 
     @Test
     void expiryIsTheNextMonthlyOpeningAfterTheMoveIn() {
-        // Billing day 1: the period runs to the 1st; tenants read from 5 days before it.
+        // Batch 40 (CR-53): billing day 1, the cycle opens 3 days before the bill date.
         String close = BsCalendar.readingWindowOf(today, 1)[1];
-        String opens = BsCalendar.addDays(close, -BsCalendar.READING_WINDOW_DAYS);
+        String opens = BsCalendar.addDays(close, -3);
         String early = BsCalendar.addDays(opens, -3);
-        assertThat(ReadingTaskService.expiresFor(early, 1)).isEqualTo(opens);
-        // Moving in once this month's window is open: the next month's opening.
+        assertThat(ReadingTaskService.expiresFor(early, 1, 3)).isEqualTo(opens);
+        // Moving in once this month's cycle is open: the next month's opening.
         String nextClose = BsCalendar.readingWindowOf(BsCalendar.addDays(close, 1), 1)[1];
-        assertThat(ReadingTaskService.expiresFor(opens, 1))
-                .isEqualTo(BsCalendar.addDays(nextClose, -BsCalendar.READING_WINDOW_DAYS));
+        assertThat(ReadingTaskService.expiresFor(opens, 1, 3)).isEqualTo(BsCalendar.addDays(nextClose, -3));
     }
 }

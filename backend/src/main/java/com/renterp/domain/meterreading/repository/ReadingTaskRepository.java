@@ -45,6 +45,9 @@ public interface ReadingTaskRepository extends JpaRepository<ReadingTask, UUID> 
             + "and t.expiresOnBs <= :today")
     List<ReadingTask> findOpenDue(@Param("today") String today);
 
+    /** Batch 40: a meter's task of one kind and date (MONTHLY: the bill date). */
+    Optional<ReadingTask> findFirstByMeterIdAndKindAndMoveInBs(UUID meterId, ReadingTask.Kind kind, String moveInBs);
+
     /** Batch 39 (CR-58): the newcomer's skipped-meter task on this meter expired. */
     boolean existsByMeterIdAndMembershipIdAndKindAndStatusAndMoveInBs(UUID meterId, UUID membershipId,
                                                                       ReadingTask.Kind kind, Status status,

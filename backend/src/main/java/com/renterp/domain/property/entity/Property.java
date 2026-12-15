@@ -83,6 +83,14 @@ public class Property extends BaseAuditEntity {
     @Builder.Default
     private short moveDayTaskDays = 2;
 
+    /**
+     * Batch 40 (CR-53): days before the bill date the bill cycle opens (monthly
+     * reading tasks and one-off charges). Null = the default: 3 for sub-meters,
+     * 1 otherwise.
+     */
+    @Column(name = "cycle_open_days")
+    private Short cycleOpenDays;
+
     @Column(name = "move_out_day_chargeable", nullable = false)
     @Builder.Default
     private boolean moveOutDayChargeable = true;

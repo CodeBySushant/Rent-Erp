@@ -87,6 +87,35 @@ public class PaymentService {
         this.notifier = notifier;
     }
 
+    /** Batch 40 (M05): the bill runs (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.billing.repository.BillingRunRepository runs;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuns(com.renterp.domain.billing.repository.BillingRunRepository runs) {
+        this.runs = runs;
+    }
+
+    /**
+     * Batch 40 (M05): while a later month's bill run waits as a draft, the
+     * bill's balance is already part of that draft (carried forward). Money
+     * applied now would leave the draft wrong, so it waits until the run is
+     * sent or cancelled. A tenant can still send a receipt meanwhile.
+     */
+    void requireNoDraftAfter(TenantBill bill) {
+        if (runs == null) {
+            return;
+        }
+        runs.findByPropertyIdAndStatus(bill.getPropertyId(), com.renterp.domain.billing.entity.BillingRun.Status.DRAFT)
+                .stream()
+                .filter(r -> r.getBillingMonthBs() != null
+                        && r.getBillingMonthBs().compareTo(bill.getBillingMonthBs()) > 0)
+                .findFirst()
+                .ifPresent(r -> {
+                    throw ApiException.conflict("RUN_IN_DRAFT", "A bill run for " + r.getBillingMonthBs()
+                            + " is waiting to be sent. Send or cancel it first, then record this payment.");
+                });
+    }
+
     /** Owner: money received in cash, bank, wallet… → approved and applied now. */
     @Transactional
     public PaymentResponse record(UUID billId, RecordPaymentRequest req, String idempotencyKey) {
@@ -98,6 +127,7 @@ public class PaymentService {
         validateDate(req.getPaidAtBs());
         TenantBill bill = lockPayableBill(billId);
         requireNotCarried(bill);
+        requireNoDraftAfter(bill);
         requireWithinBalance(bill, req.getAmount());
 
         Payment p = payments.save(Payment.builder()
@@ -223,6 +253,7 @@ public class PaymentService {
             requirePayable(bill);
             p.setAppliedBillId(bill.getId());
         }
+        requireNoDraftAfter(bill);
         if (p.getAmount().compareTo(bill.getBalanceDue()) > 0) {
             throw ApiException.conflict("EXCEEDS_BALANCE", "This payment is more than the bill still owes ("
                     + bill.getBalanceDue().toPlainString() + "). Reject it and ask the tenant to resend.");

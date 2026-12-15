@@ -54,6 +54,9 @@ public class PropertyResponse {
     private final short disputeWindowDays;
     /** Batch 38 (CR-54): days before a move-out date the closing reading opens. */
     private final short moveDayTaskDays;
+    /** Batch 40 (CR-53): days before the bill date the cycle opens (the default when not set). */
+    private final int cycleOpenDays;
+    private final boolean cycleOpenDaysDefault;
     private final boolean active;
     private final String joinCode;
     /** Batch 33: {@code /api/v1/files/{id}/content} of the property photo, or null (app shows a stock picture). */
@@ -93,6 +96,8 @@ public class PropertyResponse {
         this.tdsRatePercent = property.getTdsRatePercent();
         this.disputeWindowDays = property.getDisputeWindowDays();
         this.moveDayTaskDays = property.getMoveDayTaskDays();
+        this.cycleOpenDays = com.renterp.domain.meterreading.service.ReadingDueService.openDaysOf(property);
+        this.cycleOpenDaysDefault = property.getCycleOpenDays() == null;
         this.active = property.isActive();
         this.joinCode = property.getJoinCode();
         this.imageUrl = property.getImageFileId() == null ? null

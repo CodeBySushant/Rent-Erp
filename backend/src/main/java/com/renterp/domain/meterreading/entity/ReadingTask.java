@@ -43,12 +43,13 @@ import java.util.UUID;
 public class ReadingTask extends BaseAuditEntity {
 
     /** MOVE_IN_SKIPPED (batch 36), MOVE_OUT_CLOSING (batch 38: a Path A/B closing reading; moveInBs holds the vacate date) or ROOM_CHANGE (batch 39: a move-day reading; moveInBs holds the move day). */
-    public enum Kind { MOVE_IN_SKIPPED, MOVE_OUT_CLOSING, ROOM_CHANGE }
+    public enum Kind { MOVE_IN_SKIPPED, MOVE_OUT_CLOSING, ROOM_CHANGE, MONTHLY }
 
     /** Batch 39 (MR-008): kinds whose task is a move-day reading (moveInBs holds the move day). */
     public static final Set<Kind> MOVE_DAY = EnumSet.of(Kind.MOVE_OUT_CLOSING, Kind.ROOM_CHANGE);
 
-    public enum Status { OPEN, LOCKED, DONE, EXPIRED, REPLACED }
+    /** SKIPPED (batch 40): a monthly task the owner skipped; its units roll into the next reading. */
+    public enum Status { OPEN, LOCKED, DONE, EXPIRED, REPLACED, SKIPPED }
 
     /** Still waiting for someone (shown on Home). */
     public static final Set<Status> LIVE = EnumSet.of(Status.OPEN, Status.LOCKED);
@@ -64,7 +65,8 @@ public class ReadingTask extends BaseAuditEntity {
     @Column(name = "meter_id", nullable = false, columnDefinition = "uuid")
     private UUID meterId;
 
-    @Column(name = "membership_id", nullable = false, columnDefinition = "uuid")
+    /** The tenant the task is for; null for a MONTHLY task (it belongs to the meter, CR-35). */
+    @Column(name = "membership_id", columnDefinition = "uuid")
     private UUID membershipId;
 
     @Enumerated(EnumType.STRING)
