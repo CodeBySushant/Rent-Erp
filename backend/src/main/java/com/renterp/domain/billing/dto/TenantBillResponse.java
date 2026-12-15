@@ -30,6 +30,9 @@ public class TenantBillResponse {
     private final BigDecimal adjustmentsAmount;
     private final BigDecimal advanceAppliedAmount;
     private final boolean finalBill;
+    /** Batch 38: a move-out's settlement bill, shown as "Settlement bill" (CR-13). */
+    private final boolean settlement;
+    private final UUID moveOutId;
     private final BigDecimal previousBalance;
     private final BigDecimal subtotal;
     private final BigDecimal tdsAmount;
@@ -78,6 +81,8 @@ public class TenantBillResponse {
         this.adjustmentsAmount = b.getAdjustmentsAmount();
         this.advanceAppliedAmount = b.getAdvanceAppliedAmount();
         this.finalBill = b.isFinalBill();
+        this.settlement = b.isSettlement();
+        this.moveOutId = b.getMoveOutId();
         this.previousBalance = b.getPreviousBalance();
         this.subtotal = b.getSubtotal();
         this.tdsAmount = b.getTdsAmount();

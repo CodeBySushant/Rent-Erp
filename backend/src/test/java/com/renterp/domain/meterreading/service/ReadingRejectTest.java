@@ -22,6 +22,7 @@ import com.renterp.domain.meterreading.entity.MeterReadingRejection;
 import com.renterp.domain.meterreading.repository.MeterReadingRejectionRepository;
 import com.renterp.domain.meterreading.repository.MeterReadingRepository;
 import com.renterp.domain.meterreading.repository.MeterReadingSkipRepository;
+import com.renterp.domain.moveout.entity.MoveOut;
 import com.renterp.domain.notification.entity.Notification;
 import com.renterp.domain.notification.service.NotificationService;
 import com.renterp.domain.property.entity.Property;
@@ -114,6 +115,11 @@ class ReadingRejectTest {
         when(q.setParameter(anyString(), any())).thenReturn(q);
         when(q.setMaxResults(anyInt())).thenReturn(q);
         when(q.getResultStream()).thenReturn(Stream.empty());
+        // Batch 38 (CR-60): no Path C move-out closes this period's reading.
+        TypedQuery<MoveOut> moveOutQuery = mock(TypedQuery.class);
+        when(em.createQuery(anyString(), eq(MoveOut.class))).thenReturn(moveOutQuery);
+        when(moveOutQuery.setParameter(anyString(), any())).thenReturn(moveOutQuery);
+        when(moveOutQuery.getResultList()).thenReturn(java.util.List.of());
 
         service = new ReadingDueService(rejections, mock(MeterReadingSkipRepository.class), guard, meters,
                 mock(MeterRoomCoverageRepository.class), readings, readingService, mock(RoomRepository.class),

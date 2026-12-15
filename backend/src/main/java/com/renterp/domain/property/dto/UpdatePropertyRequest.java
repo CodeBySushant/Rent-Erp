@@ -104,4 +104,9 @@ public class UpdatePropertyRequest {
     @Min(value = 0, message = "Dispute window days cannot be negative")
     @Max(value = 90, message = "Dispute window days must not exceed 90")
     private Short disputeWindowDays;
+
+    /** Batch 38 (CR-54): days before a move-out date the closing reading opens. */
+    @Min(value = 0, message = "Closing reading days cannot be negative")
+    @Max(value = 15, message = "Closing reading days must not exceed 15")
+    private Short moveDayTaskDays;
 }

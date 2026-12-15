@@ -74,6 +74,15 @@ import java.util.stream.Collectors;
  * </ul>
  * The reading is a TENANT_JOIN reading, which billing already treats as the
  * newcomer's start point.
+ *
+ * <p>Batch 38 adds the move-out closing reading ({@link ReadingTask.Kind#MOVE_OUT_CLOSING},
+ * CR-54): for a Path A/B move-out, one task per meter on the leaver's rooms
+ * opens N days before the vacate date (the property's move-day days). The
+ * leaver sends it with a photo (owner approves or rejects) or the owner
+ * enters it. Two settlements on one meter and date share one task (MR-008).
+ * The reading is a VACANCY reading; the settlement uses it to cut the meter.
+ * Untouched when the meter's next monthly reading opens, it expires and the
+ * owner closes the meter with an estimate or without a reading.
  */
 @Slf4j
 @Service
@@ -149,7 +158,8 @@ public class ReadingTaskService {
             if (!covers || !needsTask(meter.getId(), lastClose, moveInBs)) {
                 continue;
             }
-            Optional<ReadingTask> live = tasks.findFirstByMeterIdAndStatusIn(meter.getId(), ReadingTask.LIVE);
+            Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindAndStatusIn(meter.getId(),
+                    ReadingTask.Kind.MOVE_IN_SKIPPED, ReadingTask.LIVE);
             if (live.isPresent() && live.get().getStatus() == Status.LOCKED) {
                 continue;   // a submitted reading is waiting; it serves this newcomer too (day split)
             }
@@ -205,6 +215,66 @@ public class ReadingTaskService {
         return ReadingDueService.Window.of(BsCalendar.addDays(w.close(), 1), billingDay).opens();
     }
 
+    // ── Batch 38: move-out closing reading (CR-54, MR-008) ──────────────────
+
+    /**
+     * Opens the closing reading task of one meter for a vacate date, unless a
+     * live one already exists for that meter and date (shared, MR-008) or one
+     * was already done. Returns the task (new or shared), or empty when the
+     * reading for that date was already taken.
+     */
+    @Transactional
+    public Optional<ReadingTask> openClosing(UUID propertyId, UUID meterId, UUID membershipId, String vacateBs) {
+        Optional<ReadingTask> live = tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId,
+                ReadingTask.Kind.MOVE_OUT_CLOSING, vacateBs, ReadingTask.LIVE);
+        if (live.isPresent()) {
+            return live;
+        }
+        if (tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId, ReadingTask.Kind.MOVE_OUT_CLOSING,
+                vacateBs, java.util.EnumSet.of(Status.DONE, Status.EXPIRED)).isPresent()) {
+            return Optional.empty();
+        }
+        Property p = properties.findById(propertyId).orElse(null);
+        Meter meter = meters.findById(meterId).orElse(null);
+        if (p == null || meter == null) {
+            return Optional.empty();
+        }
+        String expires = expiresFor(vacateBs, p.getBillingDay());
+        ReadingTask t = tasks.saveAndFlush(ReadingTask.builder()
+                .propertyId(propertyId)
+                .meterId(meterId)
+                .membershipId(membershipId)
+                .kind(ReadingTask.Kind.MOVE_OUT_CLOSING)
+                .moveInBs(vacateBs)
+                .expiresOnBs(expires)
+                .build());
+        log.info("Closing reading task opened - meter: {}, membership: {}, vacate: {}", meterId, membershipId,
+                vacateBs);
+        notifier.toTenant(membershipId, Notification.Type.READING_DUE,
+                "Closing meter reading · " + meter.getLabel() + " · " + vacateBs, "READING_TASK", t.getId());
+        notifier.toPropertyStaff(propertyId, Notification.Type.READING_DUE,
+                "Closing meter reading · " + meter.getLabel() + " · " + vacateBs, "READING_TASK", t.getId());
+        return Optional.of(t);
+    }
+
+    /** The move-out was cancelled or replaced: its untouched closing task closes (REPLACED). */
+    @Transactional
+    public void closeClosing(UUID meterId, String vacateBs) {
+        tasks.findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(meterId, ReadingTask.Kind.MOVE_OUT_CLOSING, vacateBs,
+                ReadingTask.LIVE).ifPresent(t -> {
+            if (t.getReadingId() != null) {
+                readings.findById(t.getReadingId())
+                        .filter(r -> r.getStatus() == ReadingStatus.PENDING)
+                        .ifPresent(r -> readingService.discardPendingReading(r.getId()));
+                t.setReadingId(null);
+            }
+            t.setStatus(Status.REPLACED);
+            t.setClosedAt(Instant.now());
+            tasks.save(t);
+            log.info("Closing reading task closed - task: {}", t.getId());
+        });
+    }
+
     // ── Lists ────────────────────────────────────────────────────────────────
 
     /** Owner: the property's live tasks. */
@@ -231,9 +301,52 @@ public class ReadingTaskService {
             return List.of();
         }
         expireDue(BsCalendar.today());
-        return tasks.findByMembershipIdInAndStatusInOrderByCreatedAtAsc(mids, ReadingTask.LIVE).stream()
+        java.util.LinkedHashMap<UUID, ReadingTask> found = new java.util.LinkedHashMap<>();
+        for (ReadingTask t : tasks.findByMembershipIdInAndStatusInOrderByCreatedAtAsc(mids, ReadingTask.LIVE)) {
+            found.put(t.getId(), t);
+        }
+        // Batch 38 (MR-008): a closing task opened for another leaver on the
+        // same meter and date is this leaver's too.
+        for (UUID mid : mids) {
+            for (ReadingTask t : sharedClosingTasks(mid)) {
+                found.putIfAbsent(t.getId(), t);
+            }
+        }
+        return found.values().stream()
                 .map(this::refresh).filter(t -> ReadingTask.LIVE.contains(t.getStatus()))
                 .map(this::response).toList();
+    }
+
+    /** Live closing tasks on this tenancy's meters for its approved vacate date. */
+    private List<ReadingTask> sharedClosingTasks(UUID membershipId) {
+        List<String> dates = em.createQuery("""
+                select mo.plannedMoveOutBs from MoveOut mo where mo.membershipId = :mid
+                  and mo.status = com.renterp.domain.moveout.entity.MoveOut$Status.APPROVED
+                """, String.class).setParameter("mid", membershipId).getResultList();
+        if (dates.isEmpty()) {
+            return List.of();
+        }
+        TenantPropertyMembership m = memberships.findById(membershipId).orElse(null);
+        if (m == null) {
+            return List.of();
+        }
+        Set<UUID> rooms = currentRoomIds(membershipId);
+        List<ReadingTask> out = new ArrayList<>();
+        for (ReadingTask t : tasks.findByPropertyIdAndKindAndMoveInBsAndStatusIn(m.getPropertyId(),
+                ReadingTask.Kind.MOVE_OUT_CLOSING, dates.get(0), ReadingTask.LIVE)) {
+            boolean covers = coverage.findActiveAsOf(t.getMeterId(), BsCalendar.today()).stream()
+                    .map(MeterRoomCoverage::getRoomId).anyMatch(rooms::contains);
+            if (covers) {
+                out.add(t);
+            }
+        }
+        return out;
+    }
+
+    private Set<UUID> currentRoomIds(UUID membershipId) {
+        return em.createQuery("""
+                select a.roomId from RoomAssignment a where a.membershipId = :mid and a.effectiveToBs is null
+                """, UUID.class).setParameter("mid", membershipId).getResultStream().collect(Collectors.toSet());
     }
 
     // ── Doing the task ───────────────────────────────────────────────────────
@@ -250,20 +363,21 @@ public class ReadingTaskService {
             throw ApiException.conflict("TASK_NOT_OPEN", "This reading has already been sent.");
         }
         String today = BsCalendar.today();
-        if (today.compareTo(t.getMoveInBs()) < 0) {
+        boolean closing = t.getKind() == ReadingTask.Kind.MOVE_OUT_CLOSING;
+        if (!closing && today.compareTo(t.getMoveInBs()) < 0) {
             throw ApiException.badRequest("BEFORE_MOVE_IN", "This reading can be entered from the move-in date, "
                     + t.getMoveInBs() + ".");
         }
         Meter meter = meters.findById(t.getMeterId())
                 .filter(m -> m.isActive() && m.getStatus() == MeterStatus.ACTIVE)
                 .orElseThrow(() -> ApiException.conflict("METER_INACTIVE", "This meter is no longer in use."));
-        boolean byTenant = isNewcomer(t, user);
+        boolean byTenant = closing ? isLeaver(t, user) : isNewcomer(t, user);
         if (!byTenant) {
             access.meter(t.getMeterId(), ResourceAccess.Level.WRITE);
         }
 
         SubmitReadingRequest s = new SubmitReadingRequest();
-        s.setReadingType(ReadingType.TENANT_JOIN);
+        s.setReadingType(closing ? ReadingType.VACANCY : ReadingType.TENANT_JOIN);
         s.setReadingValue(req.getReadingValue());
         s.setReadingDateBs(today);
         s.setSubmissionDateBs(today);
@@ -280,7 +394,8 @@ public class ReadingTaskService {
             photo = fileService.attachToProperty(photo, meter.getPropertyId());
             s.setPhotoUrl("/api/v1/files/" + photo.getId() + "/content");
         }
-        MeterReadingResponse saved = readingService.submitReading(t.getMeterId(), s);
+        MeterReadingResponse saved = closing ? readingService.submitClosingReading(t.getMeterId(), s)
+                : readingService.submitReading(t.getMeterId(), s);
         t.setReadingId(saved.getId());
         t.setRejectReason(null);
         if (byTenant) {
@@ -415,6 +530,44 @@ public class ReadingTaskService {
             });
         }
         return t;
+    }
+
+    /**
+     * Batch 38: the caller is a leaver of this closing task: one of their
+     * tenancies has an approved move-out on the task's date, with a room on
+     * the task's meter (MR-008: one task can serve two leavers).
+     */
+    private boolean isLeaver(ReadingTask t, AuthUser user) {
+        Optional<TenantProfile> profile = profiles.findByUserId(user.userId());
+        if (profile.isEmpty()) {
+            return false;
+        }
+        List<UUID> mids = em.createQuery("""
+                select mo.membershipId from MoveOut mo, TenantPropertyMembership m
+                where m.id = mo.membershipId and m.tenantProfileId = :pid and mo.propertyId = :prop
+                  and mo.plannedMoveOutBs = :date
+                  and mo.status in (com.renterp.domain.moveout.entity.MoveOut$Status.APPROVED,
+                                    com.renterp.domain.moveout.entity.MoveOut$Status.VACATED)
+                """, UUID.class)
+                .setParameter("pid", profile.get().getId())
+                .setParameter("prop", t.getPropertyId())
+                .setParameter("date", t.getMoveInBs())
+                .getResultList();
+        if (mids.isEmpty()) {
+            return false;
+        }
+        Set<UUID> meterRooms = coverage.findActiveAsOf(t.getMeterId(), t.getMoveInBs()).stream()
+                .map(MeterRoomCoverage::getRoomId).collect(Collectors.toSet());
+        for (UUID mid : mids) {
+            List<UUID> rooms = em.createQuery("""
+                    select a.roomId from RoomAssignment a where a.membershipId = :mid
+                      and a.effectiveFromBs <= :date and (a.effectiveToBs is null or a.effectiveToBs >= :date)
+                    """, UUID.class).setParameter("mid", mid).setParameter("date", t.getMoveInBs()).getResultList();
+            if (rooms.stream().anyMatch(meterRooms::contains)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The task's newcomer is the caller. */

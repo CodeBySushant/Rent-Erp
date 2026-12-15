@@ -65,6 +65,11 @@ public class BillCorrectionService {
         TenantBill orig = billRepository.findById(billId)
                 .orElseThrow(() -> new ResourceNotFoundException("TenantBill", "id", billId));
 
+        // Batch 38 (CR-13): a settlement bill is generated once and never edited.
+        if (orig.isSettlement()) {
+            throw new InvalidOperationException("SETTLEMENT_BILL_FINAL",
+                    "A settlement bill is never changed. Add anything missed as a charge on another bill.");
+        }
         if (orig.getStatus() != TenantBill.Status.ISSUED) {
             throw new InvalidOperationException(
                     "Only an ISSUED bill can be corrected (this bill is " + orig.getStatus()

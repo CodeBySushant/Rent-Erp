@@ -86,6 +86,40 @@ public class BillingRunService {
     private final com.renterp.domain.structure.repository.RoomRepository roomRepository;
     private final CarryForwardService carryForward;
 
+    /** Batch 38: move-outs (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.moveout.service.MoveOutService moveOutService;
+    private com.renterp.domain.moveout.service.SettlementService settlementService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMoveOuts(@org.springframework.context.annotation.Lazy com.renterp.domain.moveout.service.MoveOutService moveOutService,
+                     @org.springframework.context.annotation.Lazy com.renterp.domain.moveout.service.SettlementService settlementService) {
+        this.moveOutService = moveOutService;
+        this.settlementService = settlementService;
+    }
+
+    /**
+     * Batch 38: before a monthly run, tenancies whose vacate date has come end
+     * (they are not billed for days after it), and a tenant who left inside the
+     * run's reading window must have their meters closed first (closing reading,
+     * Estimate or Proceed without reading), so the stayers never pay their part.
+     */
+    void checkLeavers(UUID propertyId, String fromBs, String toBs) {
+        if (moveOutService == null || settlementService == null) {
+            return;
+        }
+        moveOutService.sync(propertyId);
+        for (MoveOut mo : moveOutRepository.findByPropertyIdAndStatusIn(propertyId,
+                List.of(MoveOut.Status.VACATED))) {
+            String d = mo.getPlannedMoveOutBs();
+            boolean inWindow = (fromBs == null || d.compareTo(fromBs) > 0) && d.compareTo(toBs) <= 0;
+            if (inWindow && !settlementService.metersClosed(mo)) {
+                throw new InvalidOperationException("LEAVER_METERS_OPEN",
+                        "A tenant who moved out on " + d + " still has a meter to close. Open their move-out and"
+                                + " use the closing reading, Estimate or Proceed without reading first.");
+            }
+        }
+    }
+
     public BillingRunService(PropertyRepository propertyRepository,
                              BillingRunRepository billingRunRepository,
                              TenantBillRepository tenantBillRepository,
@@ -187,6 +221,7 @@ public class BillingRunService {
                 .notes(req.getNotes())
                 .build();
         String[] elecWindow = electricityWindow(property, req);
+        checkLeavers(propertyId, elecWindow[0], elecWindow[1]);
         run.setElectricityFromBs(elecWindow[0]);
         run.setElectricityToBs(elecWindow[1]);
         run = billingRunRepository.saveAndFlush(run);
@@ -613,8 +648,9 @@ public class BillingRunService {
                 if (BsCalendar.daysBetween(planned, occEnd) > 0) {
                     occEnd = planned;
                 }
-                finalBill = AdvanceRules.isFinalPeriod(planned, req.getPeriodStartBs(), req.getPeriodEndBs())
-                        && !advanceLedger.hasFinalBill(m.getId());
+                // Batch 38: the unused advance now goes on the settlement bill as a
+                // credit, so no monthly bill is the "final bill" any more.
+                finalBill = false;
             }
             if (BsCalendar.daysBetween(occStart, occEnd) < 0) {
                 continue;   // membership not active during this period

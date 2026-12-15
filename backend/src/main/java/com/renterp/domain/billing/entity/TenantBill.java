@@ -33,8 +33,17 @@ public class TenantBill extends BaseAuditEntity {
     @Column(columnDefinition = "uuid", updatable = false, nullable = false)
     private UUID id;
 
-    @Column(name = "billing_run_id", nullable = false, columnDefinition = "uuid")
+    /** The monthly run; null for a settlement bill (batch 38), which belongs to its move-out. */
+    @Column(name = "billing_run_id", columnDefinition = "uuid")
     private UUID billingRunId;
+
+    /** Batch 38 (V45): a move-out's settlement bill (CR-13, CR-48): made once, never edited. */
+    @Column(name = "is_settlement", nullable = false)
+    @Builder.Default
+    private boolean settlement = false;
+
+    @Column(name = "move_out_id", columnDefinition = "uuid")
+    private UUID moveOutId;
 
     @Column(name = "property_id", nullable = false, columnDefinition = "uuid")
     private UUID propertyId;

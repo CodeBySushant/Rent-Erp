@@ -12,6 +12,7 @@ import com.renterp.domain.file.repository.StoredFileRepository;
 import com.renterp.domain.meter.entity.Meter;
 import com.renterp.domain.meter.entity.Meter.MeterStatus;
 import com.renterp.domain.meter.entity.Meter.MeterType;
+import com.renterp.domain.moveout.entity.MoveOut;
 import com.renterp.domain.meter.entity.Meter.ReadingResponsibility;
 import com.renterp.domain.meter.entity.MeterRoomCoverage;
 import com.renterp.domain.meter.repository.MeterRepository;
@@ -240,6 +241,14 @@ public class ReadingDueService {
             throw ApiException.conflict("READING_ALREADY_SUBMITTED",
                     "This month's reading has already been sent. Confirm or discard it instead.");
         }
+        // Batch 38 (CR-60): the reading that closes a Path C move-out cannot be
+        // skipped, or the leaver's units would roll onto the stayers' next bill.
+        Optional<String> closes = pathCClosing(meter, w);
+        if (closes.isPresent()) {
+            throw ApiException.conflict("CLOSES_PATH_C_MOVE_OUT", "This reading closes " + closes.get()
+                    + "'s move-out, so it cannot be skipped. Enter it, or use Estimate or Proceed without reading"
+                    + " on the move-out.");
+        }
         if (!skipped(meterId, w)) {
             skips.save(MeterReadingSkip.builder()
                     .meterId(meterId)
@@ -260,6 +269,46 @@ public class ReadingDueService {
         skips.findByMeterIdAndPeriodCloseBs(meterId, w.close()).ifPresent(skips::delete);
         skips.flush();
         return row(meter, w, true, null, false);
+    }
+
+    /**
+     * Batch 38 (CR-60): the name of a tenant whose Path C move-out this
+     * period's reading of the meter closes (their vacate date falls in the
+     * period and one of their rooms is on the meter), if any.
+     */
+    Optional<String> pathCClosing(Meter meter, Window w) {
+        if (meter.getMeterType() != MeterType.TENANT_SUPPLY) {
+            return Optional.empty();
+        }
+        int billingDay = properties.findById(meter.getPropertyId()).map(p -> (int) p.getBillingDay()).orElse(1);
+        List<MoveOut> pathC = em.createQuery("""
+                select mo from MoveOut mo where mo.propertyId = :pid
+                  and mo.path = com.renterp.domain.moveout.entity.MoveOut$Path.C
+                  and mo.status in (com.renterp.domain.moveout.entity.MoveOut$Status.APPROVED,
+                                    com.renterp.domain.moveout.entity.MoveOut$Status.VACATED)
+                """, MoveOut.class).setParameter("pid", meter.getPropertyId()).getResultList();
+        Set<UUID> meterRooms = null;
+        for (MoveOut mo : pathC) {
+            if (!BsCalendar.readingWindowOf(mo.getPlannedMoveOutBs(), billingDay)[1].equals(w.close())) {
+                continue;
+            }
+            if (meterRooms == null) {
+                meterRooms = coverage.findActiveAsOf(meter.getId(), mo.getPlannedMoveOutBs()).stream()
+                        .map(MeterRoomCoverage::getRoomId).collect(Collectors.toSet());
+            }
+            Set<UUID> rooms = meterRooms;
+            boolean onMeter = assignments.findByMembershipIdOrderByEffectiveFromBsAsc(mo.getMembershipId()).stream()
+                    .filter(a -> a.getEffectiveFromBs().compareTo(mo.getPlannedMoveOutBs()) <= 0
+                            && (a.getEffectiveToBs() == null
+                            || a.getEffectiveToBs().compareTo(mo.getPlannedMoveOutBs()) >= 0))
+                    .anyMatch(a -> rooms.contains(a.getRoomId()));
+            if (onMeter) {
+                return Optional.of(memberships.findById(mo.getMembershipId())
+                        .flatMap(m -> profiles.findById(m.getTenantProfileId()))
+                        .map(TenantProfile::getFullName).orElse("a tenant"));
+            }
+        }
+        return Optional.empty();
     }
 
     private boolean skipped(UUID meterId, Window w) {
@@ -425,7 +474,8 @@ public class ReadingDueService {
                 w.opens(), w.close(),
                 rejected.map(MeterReadingRejection::getReason).orElse(null),
                 rejected.map(MeterReadingRejection::getReadingValue).orElse(null),
-                vacant);
+                vacant,
+                pathCClosing(m, w).orElse(null));
     }
 
     /** The meter's BILLING_RUN reading (pending or confirmed) of this reading period, if any. */

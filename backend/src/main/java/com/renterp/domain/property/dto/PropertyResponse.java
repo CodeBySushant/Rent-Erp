@@ -52,6 +52,8 @@ public class PropertyResponse {
     private final boolean tdsEnabled;
     private final BigDecimal tdsRatePercent;
     private final short disputeWindowDays;
+    /** Batch 38 (CR-54): days before a move-out date the closing reading opens. */
+    private final short moveDayTaskDays;
     private final boolean active;
     private final String joinCode;
     /** Batch 33: {@code /api/v1/files/{id}/content} of the property photo, or null (app shows a stock picture). */
@@ -90,6 +92,7 @@ public class PropertyResponse {
         this.tdsEnabled = property.isTdsEnabled();
         this.tdsRatePercent = property.getTdsRatePercent();
         this.disputeWindowDays = property.getDisputeWindowDays();
+        this.moveDayTaskDays = property.getMoveDayTaskDays();
         this.active = property.isActive();
         this.joinCode = property.getJoinCode();
         this.imageUrl = property.getImageFileId() == null ? null

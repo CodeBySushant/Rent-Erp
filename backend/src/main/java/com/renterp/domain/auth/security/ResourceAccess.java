@@ -427,6 +427,64 @@ public class ResourceAccess {
         });
     }
 
+    // ── Batch 38: move-out rebuild ─────────────────────────────────────────
+
+    /** True when the caller is the tenant of this tenancy. */
+    public boolean isMembershipTenant(UUID membershipId) {
+        return memberships.findById(membershipId).map(m -> isSelfProfile(m.getTenantProfileId())).orElse(false);
+    }
+
+    /** True when the caller is the tenant whose move-out this is. */
+    public boolean isMoveOutTenant(UUID moveOutId) {
+        return moveOuts.findById(moveOutId).map(mo -> isMembershipTenant(mo.getMembershipId())).orElse(false);
+    }
+
+    /** Reading a move-out (and its settlement): its tenant, or the property at READ. */
+    public void moveOutRead(UUID moveOutId) {
+        moveOuts.findById(moveOutId).ifPresent(mo -> {
+            if (!isMembershipTenant(mo.getMembershipId())) {
+                property(mo.getPropertyId(), Level.READ);
+            }
+        });
+    }
+
+    /** Only the tenant of the move-out (asking to cancel it). */
+    public void moveOutTenantOnly(UUID moveOutId) {
+        if (!guard.checking()) {
+            return;
+        }
+        guard.requireUser();
+        moveOuts.findById(moveOutId).ifPresent(mo -> {
+            if (!isMembershipTenant(mo.getMembershipId())) {
+                throw ApiException.forbidden("Only the tenant can ask for this.");
+            }
+        });
+    }
+
+    /** Batch 38: deposit refunds, for the tenant-only decisions (set by Spring). */
+    private com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRefunds(com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds) {
+        this.refunds = refunds;
+    }
+
+    /** Approving or rejecting a deposit refund: only the tenant it is paid to (CR-28). */
+    public void depositRefundTenant(UUID refundId) {
+        if (!guard.checking()) {
+            return;
+        }
+        guard.requireUser();
+        if (refunds == null) {
+            return;
+        }
+        refunds.findById(refundId).ifPresent(r -> {
+            if (!isMembershipTenant(r.getMembershipId())) {
+                throw ApiException.forbidden("Only the tenant can approve or reject this refund.");
+            }
+        });
+    }
+
     /**
      * A tenant request: managers of the property; with {@code allowTenant}
      * also the tenant of the tenancy (withdrawing their own request).

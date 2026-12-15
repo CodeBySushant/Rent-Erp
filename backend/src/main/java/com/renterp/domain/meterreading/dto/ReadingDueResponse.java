@@ -17,6 +17,8 @@ import java.util.UUID;
  * @param rejectedReason batch 37: while nothing waits, why the owner rejected this period's last reading
  * @param rejectedValue  batch 37: the value that was rejected
  * @param vacant         batch 37 (owner view): no current tenant can read this meter, so the owner reads it
+ * @param closesMoveOut  batch 38 (CR-60): the tenant whose Path C move-out this period's reading closes;
+ *                       the reading cannot be skipped
  */
 public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, String serialNumber, String meterType,
                                  String meterPurpose, String responsibility, List<String> rooms,
@@ -25,5 +27,6 @@ public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, St
                                  String thisMonthPhotoUrl, boolean submittedByTenant,
                                  boolean canSubmit, String reason,
                                  String windowOpensBs, String windowClosesBs,
-                                 String rejectedReason, BigDecimal rejectedValue, boolean vacant) {
+                                 String rejectedReason, BigDecimal rejectedValue, boolean vacant,
+                                 String closesMoveOut) {
 }
