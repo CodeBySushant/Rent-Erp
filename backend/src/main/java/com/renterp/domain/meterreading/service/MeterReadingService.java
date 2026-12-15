@@ -109,12 +109,12 @@ public class MeterReadingService {
             gateReadingType(request.getReadingType());
         }
 
-        // C2: one reading waits for confirmation at a time. A second pending
-        // reading was checked against the same "previous" value and, confirmed in
-        // the other order, produced wrong or negative consumption.
-        if (readingRepository.existsByMeterIdAndStatus(meterId, ReadingStatus.PENDING)) {
-            throw new InvalidOperationException("READING_PENDING",
-                    "A reading for this meter is already waiting for confirmation. Confirm or discard it first.");
+        // C2 / batch 40 (MTR-080): readings of different kinds may wait together
+        // (a move-day reading and the monthly reading), but one kind waits once,
+        // and the waiting values must fit their dates: an earlier reading is not
+        // above a later one. They are approved oldest first (see confirmReading).
+        for (MeterReading waiting : readingRepository.findByMeterIdAndStatus(meterId, ReadingStatus.PENDING)) {
+            checkAgainstWaiting(request, waiting);
         }
         // M5: one monthly (BILLING_RUN) reading per meter per reading period. Batch 30:
         // the period runs from the day after one bill date to the next (billing day 1:
@@ -154,6 +154,13 @@ public class MeterReadingService {
         }
         Meter meter = lockActiveMeter(reading.getMeterId());
 
+        // Batch 40 (MTR-080): an older reading of the meter still waiting is decided first.
+        olderWaiting(reading).ifPresent(older -> {
+            throw new InvalidOperationException("OLDER_READING_PENDING",
+                    "The reading of " + older.getReadingDateBs() + " (" + older.getReadingValue().toPlainString()
+                            + ") on this meter is waiting for approval. Approve or reject it first.");
+        });
+
         // C2: check the chain again now - another reading may have been
         // confirmed since this one was submitted.
         revalidateAtConfirm(reading, meter);
@@ -164,6 +171,42 @@ public class MeterReadingService {
         MeterReading saved = readingRepository.saveAndFlush(reading);
         log.info("Reading confirmed — id: {}, consumption: {}", saved.getId(), saved.getConsumption());
         return MeterReadingResponse.from(saved);
+    }
+
+    /** Batch 40 (MTR-080): a new reading against one already waiting on the meter. */
+    static void checkAgainstWaiting(SubmitReadingRequest request, MeterReading waiting) {
+        if (waiting.getReadingType() == request.getReadingType()) {
+            throw new InvalidOperationException("READING_PENDING",
+                    "A reading for this meter is already waiting for confirmation. Confirm or discard it first.");
+        }
+        if (request.getReadingDateBs() == null || request.getReadingValue() == null || request.isRolloverConfirmed()) {
+            return;
+        }
+        int byDate = request.getReadingDateBs().compareTo(waiting.getReadingDateBs());
+        int byValue = request.getReadingValue().compareTo(waiting.getReadingValue());
+        if (byDate >= 0 && byValue < 0) {
+            throw new InvalidOperationException("READING_BELOW_WAITING",
+                    "This reading is lower than the one of " + waiting.getReadingDateBs() + " ("
+                            + waiting.getReadingValue().toPlainString() + ") that is waiting for approval.");
+        }
+        if (byDate < 0 && byValue > 0) {
+            throw new InvalidOperationException("READING_ABOVE_LATER",
+                    "This reading is higher than the later one of " + waiting.getReadingDateBs() + " ("
+                            + waiting.getReadingValue().toPlainString() + ") that is waiting for approval.");
+        }
+    }
+
+    /**
+     * Batch 40 (MTR-080): another reading of the same meter that waits for
+     * approval and is older (an earlier date, or the same date sent earlier).
+     */
+    public Optional<MeterReading> olderWaiting(MeterReading reading) {
+        return readingRepository.findByMeterIdAndStatus(reading.getMeterId(), ReadingStatus.PENDING).stream()
+                .filter(o -> !o.getId().equals(reading.getId()))
+                .filter(o -> o.getReadingDateBs().compareTo(reading.getReadingDateBs()) < 0
+                        || (o.getReadingDateBs().equals(reading.getReadingDateBs()) && o.getCreatedAt() != null
+                        && reading.getCreatedAt() != null && o.getCreatedAt().isBefore(reading.getCreatedAt())))
+                .min(java.util.Comparator.comparing(MeterReading::getReadingDateBs));
     }
 
     // ── Discard a draft (only allowed while PENDING) ───────────────────────────

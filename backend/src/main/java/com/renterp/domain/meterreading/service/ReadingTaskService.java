@@ -145,7 +145,7 @@ public class ReadingTaskService {
             return List.of();
         }
         int billingDay = p.getBillingDay();
-        String expires = expiresFor(moveInBs, billingDay);
+        String expires = expiresFor(moveInBs, billingDay, ReadingDueService.openDaysOf(p));
         if (BsCalendar.today().compareTo(expires) >= 0) {
             return List.of();   // back-dated so far that the next monthly reading is already open
         }
@@ -207,12 +207,12 @@ public class ReadingTaskService {
      * The day the meter's next monthly reading opens, after the move-in: an
      * untouched task expires then (MTR-079).
      */
-    static String expiresFor(String moveInBs, int billingDay) {
-        ReadingDueService.Window w = ReadingDueService.Window.of(moveInBs, billingDay);
+    static String expiresFor(String moveInBs, int billingDay, int openDays) {
+        ReadingDueService.Window w = ReadingDueService.Window.of(moveInBs, billingDay, openDays);
         if (w.opens().compareTo(moveInBs) > 0) {
             return w.opens();
         }
-        return ReadingDueService.Window.of(BsCalendar.addDays(w.close(), 1), billingDay).opens();
+        return ReadingDueService.Window.of(BsCalendar.addDays(w.close(), 1), billingDay, openDays).opens();
     }
 
     // ── Batch 38: move-out closing reading (CR-54, MR-008) ──────────────────
@@ -251,7 +251,7 @@ public class ReadingTaskService {
         if (p == null || meter == null) {
             return Optional.empty();
         }
-        String expires = expiresFor(vacateBs, p.getBillingDay());
+        String expires = expiresFor(vacateBs, p.getBillingDay(), ReadingDueService.openDaysOf(p));
         ReadingTask t = tasks.saveAndFlush(ReadingTask.builder()
                 .propertyId(propertyId)
                 .meterId(meterId)
@@ -298,6 +298,7 @@ public class ReadingTaskService {
     public List<ReadingTaskResponse> forProperty(UUID propertyId) {
         expireDue(BsCalendar.today());
         return tasks.findByPropertyIdAndStatusInOrderByCreatedAtAsc(propertyId, ReadingTask.LIVE).stream()
+                .filter(t -> t.getKind() != ReadingTask.Kind.MONTHLY)   // batch 40: on the Readings screen
                 .map(this::refresh).filter(t -> ReadingTask.LIVE.contains(t.getStatus()))
                 .map(this::response).toList();
     }
@@ -319,6 +320,9 @@ public class ReadingTaskService {
         expireDue(BsCalendar.today());
         java.util.LinkedHashMap<UUID, ReadingTask> found = new java.util.LinkedHashMap<>();
         for (ReadingTask t : tasks.findByMembershipIdInAndStatusInOrderByCreatedAtAsc(mids, ReadingTask.LIVE)) {
+            if (t.getKind() == ReadingTask.Kind.MONTHLY) {
+                continue;
+            }
             found.put(t.getId(), t);
         }
         // Batch 38 (MR-008): a closing task opened for another leaver on the
@@ -543,6 +547,10 @@ public class ReadingTaskService {
     private ReadingTask lockLive(UUID taskId) {
         ReadingTask t = tasks.findByIdForUpdate(taskId)
                 .orElseThrow(() -> ApiException.notFound("TASK_NOT_FOUND", "Reading task not found."));
+        // Batch 40: a monthly task follows the monthly reading screens; it is not sent or approved here.
+        if (t.getKind() == ReadingTask.Kind.MONTHLY) {
+            throw ApiException.conflict("MONTHLY_TASK", "Send or approve this month's reading from the Readings screen.");
+        }
         refresh(t);
         if (t.getStatus() == Status.OPEN && BsCalendar.today().compareTo(t.getExpiresOnBs()) >= 0) {
             t.setStatus(Status.EXPIRED);
@@ -615,6 +623,9 @@ public class ReadingTaskService {
 
     /** The task's newcomer is the caller. */
     private boolean isNewcomer(ReadingTask t, AuthUser user) {
+        if (t.getMembershipId() == null) {
+            return false;
+        }
         return memberships.findById(t.getMembershipId())
                 .flatMap(m -> profiles.findById(m.getTenantProfileId()))
                 .map(p -> user.userId().equals(p.getUserId()))
@@ -622,6 +633,9 @@ public class ReadingTaskService {
     }
 
     private String tenantName(ReadingTask t) {
+        if (t.getMembershipId() == null) {
+            return "";
+        }
         return memberships.findById(t.getMembershipId())
                 .flatMap(m -> profiles.findById(m.getTenantProfileId()))
                 .map(TenantProfile::getFullName).orElse("");

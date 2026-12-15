@@ -109,4 +109,9 @@ public class UpdatePropertyRequest {
     @Min(value = 0, message = "Closing reading days cannot be negative")
     @Max(value = 15, message = "Closing reading days must not exceed 15")
     private Short moveDayTaskDays;
+
+    /** Batch 40 (CR-53): days before the bill date the bill cycle opens; 0 = back to the default. */
+    @Min(value = 0, message = "Cycle days cannot be negative")
+    @Max(value = 15, message = "Cycle days must not exceed 15")
+    private Short cycleOpenDays;
 }

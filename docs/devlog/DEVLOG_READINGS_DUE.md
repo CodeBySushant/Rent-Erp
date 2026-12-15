@@ -98,3 +98,18 @@ owner reads those anyway.
 Tests: `ReadingRejectTest` (reason kept, reading removed, tenant told; confirmed
 and non-monthly readings refused; owner's own reading without a notice; empty
 meter rules).
+
+
+## Batch 40 (V47, 2026-12-15): bill cycle, monthly tasks, older reading first, draft runs
+
+**Bill cycle (CR-53).** `properties.cycle_open_days`, set in Meter Settings (`PATCH /properties/{id}` `cycleOpenDays`, 0 = back to the default). Default 3 days before the bill date with sub-meters, 1 otherwise. The cycle opens readings, the "readings open" reminder, the opening of monthly tasks and one-off charges. `GET /properties/{id}/billing-cycle` → `{opensBs, closeBs, open, openDays, openDaysDefault}`. Skipped-meter and move-day tasks expire when the next cycle opens.
+
+**One-off charges.** `POST /memberships/{id}/adjustments {adjustmentType, amount, reason}` is refused before the cycle opens (`CYCLE_NOT_OPEN`). `DELETE /adjustments/{id}` removes one that is not on a bill yet (VOID; `ADJUSTMENT_APPLIED` otherwise). The next bill run takes the pending ones as before.
+
+**Monthly reading tasks.** `MonthlyTaskService` opens one `MONTHLY` task per active tenant sub-meter with a first reading, per bill date (`move_in_bs` = the bill date, no tenancy, never expires; empty meters included, CR-35). Opened by a daily job at 07:10 and whenever the due lists are read. State follows the meter's monthly reading of the cycle: OPEN (nothing), LOCKED (waiting for the owner), DONE (approved or owner-entered), SKIPPED (owner skipped), and OPEN again after a reject. `ReadingDueResponse.taskStatus` shows it (null before the cycle opens). Monthly tasks stay out of the Home task lists and the task endpoints refuse them (`MONTHLY_TASK`); the reading is sent and approved on the Readings screens as before.
+
+**Older reading first (MTR-080).** Several readings may wait on one meter if they are of different kinds (a move-day reading and the monthly reading). A new one must fit the waiting ones: not lower than an earlier-dated one (`READING_BELOW_WAITING`), not higher than a later-dated one (`READING_ABOVE_LATER`); the same kind twice is still `READING_PENDING`. Approval goes oldest first: confirming a reading while an older one (earlier date, or same date sent earlier) waits is refused with `OLDER_READING_PENDING`; the due row's `olderPendingBs` names it.
+
+**Draft runs (M05).** While a bill run for a later month is a draft, its bills already include the earlier bill's balance. The owner cannot record or approve a payment on that earlier bill until the run is sent or cancelled (409 `RUN_IN_DRAFT`). Tenants can still send a receipt; the owner approves it after.
+
+Tests: `MonthlyTaskServiceTest`, `OlderReadingFirstTest`, `PaymentDraftRunTest`, `OneOffChargeCycleTest`, `ReadingWindowGateTest` (cycle days).

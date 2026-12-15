@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 
 /**
  * Batch 30: reminds tenants to submit their meter reading - on the day the
- * reading window opens ({@value BsCalendar#READING_WINDOW_DAYS} days before the
+ * reading window opens (the bill cycle start, CR-53, days before the
  * bill date) and, to those who have not yet, on the bill date itself.
  *
  * Batch 37: on the same days the owner is reminded of the empty meters (no
@@ -80,7 +80,8 @@ public class ReadingReminderJob {
                 .getResultList();
         int sent = 0;
         for (Property p : props) {
-            ReadingDueService.Window w = ReadingDueService.Window.of(today, p.getBillingDay());
+            ReadingDueService.Window w = ReadingDueService.Window.of(today, p.getBillingDay(),
+                    ReadingDueService.openDaysOf(p));
             boolean opening = today.equals(w.opens());
             boolean lastDay = today.equals(w.close());
             if (!opening && !lastDay) {

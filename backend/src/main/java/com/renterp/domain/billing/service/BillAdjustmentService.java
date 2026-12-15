@@ -26,11 +26,14 @@ public class BillAdjustmentService {
 
     private final TenantBillAdjustmentRepository adjustmentRepository;
     private final TenantPropertyMembershipRepository membershipRepository;
+    private final com.renterp.domain.property.repository.PropertyRepository propertyRepository;
 
     public BillAdjustmentService(TenantBillAdjustmentRepository adjustmentRepository,
-                                 TenantPropertyMembershipRepository membershipRepository) {
+                                 TenantPropertyMembershipRepository membershipRepository,
+                                 com.renterp.domain.property.repository.PropertyRepository propertyRepository) {
         this.adjustmentRepository = adjustmentRepository;
         this.membershipRepository = membershipRepository;
+        this.propertyRepository = propertyRepository;
     }
 
     @Transactional
@@ -43,6 +46,15 @@ public class BillAdjustmentService {
             throw new com.renterp.common.exception.InvalidOperationException("TENANCY_ENDED",
                     "This tenancy has ended. Add the amount to the move-out settlement instead.");
         }
+        // Batch 40 (CR-53): one-off charges are added while the bill cycle is open.
+        propertyRepository.findById(m.getPropertyId()).ifPresent(p -> {
+            var w = com.renterp.domain.meterreading.service.ReadingDueService.cycleOf(p,
+                    com.renterp.common.util.BsCalendar.today());
+            if (!w.isOpen()) {
+                throw new com.renterp.common.exception.InvalidOperationException("CYCLE_NOT_OPEN",
+                        "One-off charges can be added from " + w.opens() + ", when the bill cycle opens.");
+            }
+        });
         TenantBillAdjustment a = TenantBillAdjustment.builder()
                 .membershipId(membershipId)
                 .propertyId(m.getPropertyId())
@@ -57,6 +69,29 @@ public class BillAdjustmentService {
         log.info("One-time adjustment recorded — membership: {}, type: {}, amount: {}",
                 membershipId, saved.getAdjustmentType(), saved.getAmount());
         return AdjustmentResponse.from(saved);
+    }
+
+    /** Batch 40: the tenancy an adjustment belongs to (for the access check). */
+    @Transactional(readOnly = true)
+    public UUID membershipOf(UUID adjustmentId) {
+        return adjustmentRepository.findById(adjustmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("TenantBillAdjustment", "id", adjustmentId))
+                .getMembershipId();
+    }
+
+    /** Batch 40: a one-off charge not yet on a bill can be removed (VOID). */
+    @Transactional
+    public AdjustmentResponse cancel(UUID adjustmentId) {
+        TenantBillAdjustment a = adjustmentRepository.findById(adjustmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("TenantBillAdjustment", "id", adjustmentId));
+        if (a.getSource() != TenantBillAdjustment.Source.ONE_TIME
+                || a.getStatus() != TenantBillAdjustment.Status.PENDING) {
+            throw new com.renterp.common.exception.InvalidOperationException("ADJUSTMENT_APPLIED",
+                    "Only a one-off charge that is not on a bill yet can be removed.");
+        }
+        a.setStatus(TenantBillAdjustment.Status.VOID);
+        log.info("One-time adjustment removed - id: {}", adjustmentId);
+        return AdjustmentResponse.from(adjustmentRepository.save(a));
     }
 
     @Transactional(readOnly = true)

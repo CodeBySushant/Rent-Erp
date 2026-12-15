@@ -19,6 +19,10 @@ import java.util.UUID;
  * @param vacant         batch 37 (owner view): no current tenant can read this meter, so the owner reads it
  * @param closesMoveOut  batch 38 (CR-60): the tenant whose Path C move-out this period's reading closes;
  *                       the reading cannot be skipped
+ * @param taskStatus     batch 40: the monthly reading task once the bill cycle is open
+ *                       (OPEN, LOCKED, DONE or SKIPPED), null before
+ * @param olderPendingBs batch 40 (MTR-080): the date of an older reading of this meter still waiting;
+ *                       this one can be approved only after it
  */
 public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, String serialNumber, String meterType,
                                  String meterPurpose, String responsibility, List<String> rooms,
@@ -28,5 +32,5 @@ public record ReadingDueResponse(UUID meterId, UUID propertyId, String label, St
                                  boolean canSubmit, String reason,
                                  String windowOpensBs, String windowClosesBs,
                                  String rejectedReason, BigDecimal rejectedValue, boolean vacant,
-                                 String closesMoveOut) {
+                                 String closesMoveOut, String taskStatus, String olderPendingBs) {
 }

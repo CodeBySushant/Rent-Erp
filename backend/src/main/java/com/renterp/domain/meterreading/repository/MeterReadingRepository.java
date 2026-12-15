@@ -26,6 +26,9 @@ public interface MeterReadingRepository extends JpaRepository<MeterReading, UUID
     // C2: is a reading of this meter waiting for confirmation?
     boolean existsByMeterIdAndStatus(UUID meterId, ReadingStatus status);
 
+    /** Batch 40 (MTR-080): the readings of a meter in one status. */
+    List<MeterReading> findByMeterIdAndStatus(UUID meterId, ReadingStatus status);
+
     // M5: one BILLING_RUN reading per meter per BS month.
     boolean existsByMeterIdAndReadingTypeAndStatusInAndReadingDateBsBetween(
             UUID meterId, ReadingType readingType, java.util.Collection<ReadingStatus> statuses,
