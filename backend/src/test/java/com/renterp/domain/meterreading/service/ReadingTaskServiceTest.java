@@ -89,7 +89,7 @@ class ReadingTaskServiceTest {
             }
             return t;
         });
-        when(tasks.findFirstByMeterIdAndStatusIn(eq(meterId), any())).thenReturn(Optional.empty());
+        when(tasks.findFirstByMeterIdAndKindAndStatusIn(eq(meterId), eq(ReadingTask.Kind.MOVE_IN_SKIPPED), any())).thenReturn(Optional.empty());
 
         service = new ReadingTaskService(tasks, skips, readings, mock(MeterReadingService.class), meters, coverage,
                 properties, mock(TenantPropertyMembershipRepository.class), mock(TenantProfileRepository.class),
@@ -138,7 +138,7 @@ class ReadingTaskServiceTest {
         lastReadingOn(BsCalendar.addDays(lastClose, -40));
         ReadingTask old = ReadingTask.builder().id(UUID.randomUUID()).meterId(meterId)
                 .status(Status.OPEN).build();
-        when(tasks.findFirstByMeterIdAndStatusIn(eq(meterId), any())).thenReturn(Optional.of(old));
+        when(tasks.findFirstByMeterIdAndKindAndStatusIn(eq(meterId), eq(ReadingTask.Kind.MOVE_IN_SKIPPED), any())).thenReturn(Optional.of(old));
         List<ReadingTask> opened = service.openForMoveIn(propertyId, membershipId, List.of(roomId), today);
         assertThat(opened).hasSize(1);
         assertThat(old.getStatus()).isEqualTo(Status.REPLACED);
@@ -152,7 +152,7 @@ class ReadingTaskServiceTest {
         lastReadingOn(BsCalendar.addDays(lastClose, -40));
         ReadingTask locked = ReadingTask.builder().id(UUID.randomUUID()).meterId(meterId)
                 .status(Status.LOCKED).build();
-        when(tasks.findFirstByMeterIdAndStatusIn(eq(meterId), any())).thenReturn(Optional.of(locked));
+        when(tasks.findFirstByMeterIdAndKindAndStatusIn(eq(meterId), eq(ReadingTask.Kind.MOVE_IN_SKIPPED), any())).thenReturn(Optional.of(locked));
         assertThat(service.openForMoveIn(propertyId, membershipId, List.of(roomId), today)).isEmpty();
         assertThat(locked.getStatus()).isEqualTo(Status.LOCKED);
     }

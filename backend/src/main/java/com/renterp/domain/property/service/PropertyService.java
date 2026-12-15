@@ -298,6 +298,9 @@ public class PropertyService {
         if (request.getDisputeWindowDays() != null) {
             property.setDisputeWindowDays(request.getDisputeWindowDays());
         }
+        if (request.getMoveDayTaskDays() != null) {
+            property.setMoveDayTaskDays(request.getMoveDayTaskDays());
+        }
 
         // saveAndFlush so JPA auditing's @LastModifiedDate lands on the managed entity
         // before the response DTO is built — see UserService.updateUser for why.

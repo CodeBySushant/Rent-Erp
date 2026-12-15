@@ -37,6 +37,14 @@ public class AdvanceLedgerService {
         this.moveOuts = moveOuts;
     }
 
+    /** Batch 38: approved deposit refunds that gave back unused advance (set by Spring). */
+    private com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRefunds(com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds) {
+        this.refunds = refunds;
+    }
+
     @Transactional(readOnly = true)
     public BigDecimal available(UUID membershipId) {
         return AdvanceRules.available(received(membershipId), applied(membershipId), refunded(membershipId));
@@ -78,6 +86,12 @@ public class AdvanceLedgerService {
                         b.isFinalBill() ? "Last month's rent" : "Used on a monthly bill"));
             }
         }
+        for (com.renterp.domain.tenantfinance.entity.DepositRefund r : approvedRefunds(membershipId)) {
+            if (r.getAdvancePart() != null && r.getAdvancePart().signum() > 0) {
+                entries.add(new Entry("REFUNDED", null, r.getAdvancePart(), null, null, false,
+                        "Refunded after move-out"));
+            }
+        }
         for (MoveOut mo : settled(membershipId)) {
             if (mo.getAdvanceRefund() != null && mo.getAdvanceRefund().signum() > 0) {
                 entries.add(new Entry("REFUNDED", mo.getMovedOutBs(), mo.getAdvanceRefund(), null, null, false,
@@ -103,8 +117,16 @@ public class AdvanceLedgerService {
     }
 
     private BigDecimal refunded(UUID membershipId) {
-        return settled(membershipId).stream().map(MoveOut::getAdvanceRefund)
+        BigDecimal legacy = settled(membershipId).stream().map(MoveOut::getAdvanceRefund)
                 .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return legacy.add(approvedRefunds(membershipId).stream()
+                .map(com.renterp.domain.tenantfinance.entity.DepositRefund::getAdvancePart)
+                .filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    private List<com.renterp.domain.tenantfinance.entity.DepositRefund> approvedRefunds(UUID membershipId) {
+        return refunds == null ? List.of() : refunds.findByMembershipIdAndStatus(membershipId,
+                com.renterp.domain.tenantfinance.entity.DepositRefund.Status.APPROVED);
     }
 
     private List<TenantAdvanceRent> activeAdvances(UUID membershipId) {

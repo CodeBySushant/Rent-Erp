@@ -246,6 +246,14 @@ public class FileService {
      * photo, request photo), so the property's owner and managers can open it.
      * An upload already tied to another property is refused. Returns the file.
      */
+    /** Batch 38: deposit refunds, for the refund-proof read rule (set by Spring). */
+    private com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRefunds(com.renterp.domain.tenantfinance.repository.DepositRefundRepository refunds) {
+        this.refunds = refunds;
+    }
+
     public StoredFile attachToProperty(StoredFile f, UUID propertyId) {
         if (f.getPropertyId() == null) {
             f.setPropertyId(propertyId);
@@ -275,6 +283,11 @@ public class FileService {
         }
         if (f.getPurpose() == FilePurpose.PROFILE_PHOTO) {
             return canSeeProfilePhoto(f);
+        }
+        // Batch 38: the tenant may open the proof of a deposit refund made to them.
+        if (f.getPurpose() == FilePurpose.PAYMENT_PROOF && refunds != null
+                && refunds.isProofForTenant(f.getId(), user.userId())) {
+            return true;
         }
         // V30: the tenant of a tenancy may open that tenancy's agreement.
         if (f.getPurpose() == FilePurpose.AGREEMENT && isAgreementTenant(user, f)) {

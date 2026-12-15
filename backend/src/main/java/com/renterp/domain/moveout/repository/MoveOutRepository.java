@@ -32,4 +32,9 @@ public interface MoveOutRepository extends JpaRepository<MoveOut, UUID> {
     List<MoveOut> findByPropertyIdAndStatusOrderByPlannedMoveOutBsAsc(UUID propertyId, Status status);
 
     List<MoveOut> findByPropertyIdOrderByCreatedAtDesc(UUID propertyId);
+
+    /** Batch 38: the daily move-out job (approved move-outs reaching their vacate date). */
+    List<MoveOut> findByStatusIn(java.util.Collection<Status> statuses);
+
+    List<MoveOut> findByPropertyIdAndStatusIn(UUID propertyId, java.util.Collection<Status> statuses);
 }

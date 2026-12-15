@@ -89,6 +89,13 @@ public class Notification extends BaseAuditEntity {
         MOVE_OUT_NOTICE("Move-out notice"),
         MOVE_OUT_APPROVED("Move-out approved"),
         MOVE_OUT_SETTLED("Move-out settled"),
+        MOVE_OUT_REJECTED("Move-out request rejected"),
+        MOVE_OUT_FORCED("Move-out set by your owner"),
+        MOVE_OUT_CANCEL_REQUESTED("Tenant wants to stay"),
+        MOVE_OUT_CANCELLED("Move-out cancelled"),
+        DEPOSIT_REFUND_REQUESTED("Deposit refund to approve"),
+        DEPOSIT_REFUND_APPROVED("Deposit refund approved"),
+        DEPOSIT_REFUND_REJECTED("Deposit refund rejected"),
         SUPPORT_TICKET_RESOLVED("Support replied"),
         AGREEMENT_ADDED("Agreement added");
 

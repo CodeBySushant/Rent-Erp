@@ -73,6 +73,14 @@ public class ElectricityEngine {
         this.tariffRepository = tariffRepository;
     }
 
+    /** Batch 38: how leavers closed their meters (set by Spring; null in plain unit tests). */
+    private com.renterp.domain.moveout.repository.MoveOutMeterRepository moveOutMeters;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMoveOutMeters(com.renterp.domain.moveout.repository.MoveOutMeterRepository moveOutMeters) {
+        this.moveOutMeters = moveOutMeters;
+    }
+
     /** Full NEA reconciliation snapshot for a BLENDED_RATE run (null for FLAT_RATE). */
     public record NeaSnapshot(UUID tariffVersionId, BigDecimal totalUnits, BigDecimal energyCost,
                               BigDecimal demandCharge, BigDecimal vatAmount, BigDecimal totalBill,
@@ -192,6 +200,22 @@ public class ElectricityEngine {
                 continue;
             }
 
+            // Batch 38: a tenant who left in this window settled their part on the
+            // settlement bill; the stayers pay only the rest (CR-61, MR-010).
+            String leaverNote = null;
+            if (moveOutMeters != null) {
+                List<com.renterp.domain.moveout.entity.MoveOutMeter> closed =
+                        moveOutMeters.findClosedInWindow(sub.getId(), fromBs, toBs);
+                if (!closed.isEmpty()) {
+                    java.util.Set<UUID> payerIds = new java.util.HashSet<>();
+                    for (UUID roomId : payerRooms) payerIds.add(roomToMembership.get(roomId));
+                    BigDecimal before = units;
+                    units = stayersUnits(units, closed, fromBs, toBs, payerIds, memberById);
+                    leaverNote = "after the leaver's part (" + before.subtract(units).stripTrailingZeros()
+                            .toPlainString() + " units)";
+                }
+            }
+
             BigDecimal amount = round(units.multiply(rate), method);
 
             // One membership commonly; if a meter spans rooms of several tenants, split by
@@ -203,7 +227,7 @@ public class ElectricityEngine {
             List<Map.Entry<UUID, Integer>> payers = new ArrayList<>(roomsPerMember.entrySet());
             // Batch 36: a skipped month bills nothing here; the next reading covers both.
             boolean skipped = !hasReading && skips.existsByMeterIdAndPeriodCloseBs(sub.getId(), toBs);
-            String pending = hasReading ? null : skipped ? "reading skipped this month" : "reading pending";
+            String pending = hasReading ? leaverNote : skipped ? "reading skipped this month" : "reading pending";
             if (payers.size() == 1) {
                 UUID mid = payers.get(0).getKey();
                 MemberInfo mi = memberById.get(mid);
@@ -318,6 +342,53 @@ public class ElectricityEngine {
         }
 
         return new SubMeteredResult(amountByMembership, noteByMembership, nea, overage, parts);
+    }
+
+    /**
+     * Batch 38: the units the stayers pay after the tenants who left in this
+     * window. READING: the leaver's settled units come off. ESTIMATE (CR-49,
+     * CR-61): the estimate comes off and the stayers pay at most their day
+     * share. PROCEED_WITHOUT (MR-010): the leaver's day share is billed to
+     * nobody. Never below 0.
+     */
+    static BigDecimal stayersUnits(BigDecimal units, List<com.renterp.domain.moveout.entity.MoveOutMeter> closed,
+                                   String fromBs, String toBs, java.util.Set<UUID> payerIds,
+                                   Map<UUID, MemberInfo> members) {
+        long stayerDays = 0;
+        for (UUID mid : payerIds) {
+            MemberInfo mi = members.get(mid);
+            String start = mi == null || mi.occStartBs() == null || mi.occStartBs().compareTo(fromBs) <= 0
+                    ? fromBs : com.renterp.common.util.BsCalendar.addDays(mi.occStartBs(), -1);
+            stayerDays += Math.max(0, com.renterp.common.util.BsCalendar.daysBetween(start, toBs));
+        }
+        BigDecimal out = units;
+        long estimateLeaverDays = 0;
+        boolean anyEstimate = false;
+        for (com.renterp.domain.moveout.entity.MoveOutMeter row : closed) {
+            String start = row.getFromBs().compareTo(fromBs) > 0 ? row.getFromBs() : fromBs;
+            long leaverDays = Math.max(0, com.renterp.common.util.BsCalendar.daysBetween(start, row.getToBs()));
+            switch (row.getMode()) {
+                case READING -> out = out.subtract(row.getUnits() == null ? BigDecimal.ZERO : row.getUnits());
+                case ESTIMATE -> {
+                    out = out.subtract(row.getUnits() == null ? BigDecimal.ZERO : row.getUnits());
+                    estimateLeaverDays += leaverDays;
+                    anyEstimate = true;
+                }
+                case PROCEED_WITHOUT -> {
+                    long all = leaverDays + stayerDays;
+                    if (all > 0) {
+                        out = out.subtract(units.multiply(BigDecimal.valueOf(leaverDays))
+                                .divide(BigDecimal.valueOf(all), 2, java.math.RoundingMode.HALF_UP));
+                    }
+                }
+            }
+        }
+        if (anyEstimate && stayerDays + estimateLeaverDays > 0) {
+            BigDecimal dayShare = units.multiply(BigDecimal.valueOf(stayerDays))
+                    .divide(BigDecimal.valueOf(stayerDays + estimateLeaverDays), 2, java.math.RoundingMode.HALF_UP);
+            out = out.min(dayShare);
+        }
+        return out.max(BigDecimal.ZERO).setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     private static void addPart(Map<UUID, List<ElecPart>> parts, UUID membershipId, ElecPart part) {

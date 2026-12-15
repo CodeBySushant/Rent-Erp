@@ -107,18 +107,90 @@ public class MoveOut extends BaseAuditEntity {
     @Column(name = "advance_refund", precision = 10, scale = 2)
     private BigDecimal advanceRefund;
 
+    // ── Batch 38 (V45): move-out rebuild ─────────────────────────────────────
+
+    /** REQUEST: the tenant asked (or an owner-approved vacate request). FORCE_VACATE: the owner started it (CR-47). */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    @Builder.Default
+    private Kind kind = Kind.REQUEST;
+
+    /** A, B or C (CR-22/27, CR-47), set when the move-out is approved. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 1)
+    private Path path;
+
+    /** The property's notice period when the move-out was asked, and how many days short it was. */
+    @Column(name = "notice_days")
+    private Integer noticeDays;
+
+    @Column(name = "notice_shortfall_days")
+    private Integer noticeShortfallDays;
+
+    @Column(name = "reject_reason", length = 300)
+    private String rejectReason;
+
+    @Column(name = "rejected_by", columnDefinition = "uuid")
+    private UUID rejectedBy;
+
+    @Column(name = "rejected_at")
+    private Instant rejectedAt;
+
+    /** When the tenancy was ended on the vacate date. */
+    @Column(name = "vacated_at")
+    private Instant vacatedAt;
+
+    /** The tenant changed their mind and asked to cancel; the owner decides. */
+    @Column(name = "cancel_requested_at")
+    private Instant cancelRequestedAt;
+
+    /** The Force Vacate that replaced this one before its settlement was generated. */
+    @Column(name = "replaced_by", columnDefinition = "uuid")
+    private UUID replacedBy;
+
+    /** The draft or issued settlement bill. */
+    @Column(name = "settlement_bill_id", columnDefinition = "uuid")
+    private UUID settlementBillId;
+
+    /** Rent charged for unbilled days up to the vacate date, and unused prepaid rent credited (CR-13). */
+    @Column(name = "rent_charged", precision = 10, scale = 2)
+    private BigDecimal rentCharged;
+
+    @Column(name = "rent_credited", precision = 10, scale = 2)
+    private BigDecimal rentCredited;
+
+    /** Unused advance put on the settlement bill as a credit. */
+    @Column(name = "advance_credited", precision = 10, scale = 2)
+    private BigDecimal advanceCredited;
+
+    /** Rent credit larger than everything the settlement bill charges: refunded with the deposit. */
+    @Column(name = "refundable_credit", precision = 10, scale = 2)
+    private BigDecimal refundableCredit;
+
+    public enum Kind { REQUEST, FORCE_VACATE }
+
     /**
-     * NOTICE_GIVEN: the tenant asked, waiting for the owner. APPROVED: the owner
-     * agreed (a notice the owner gives is approved at once); the bill for the
-     * move-out month becomes the final bill and uses the advance.
+     * A: the vacate date is before the current cycle end - the settlement event
+     * opens now. B: after it and not a listed cycle end - the settlement opens
+     * once the normal bill of the vacate month is issued. C: a listed cycle end
+     * - the usual monthly reading closes it.
+     */
+    public enum Path { A, B, C }
+
+    /**
+     * NOTICE_GIVEN: the tenant asked, waiting for the owner. APPROVED: agreed,
+     * waiting for the vacate date. VACATED: the tenancy ended on the vacate
+     * date, settlement bill not issued yet. SETTLED: the settlement bill was
+     * issued (deposit refunds can start). REJECTED / CANCELLED / REPLACED: closed.
      */
     public enum Status {
-        NOTICE_GIVEN, APPROVED, SETTLED, CANCELLED;
+        NOTICE_GIVEN, APPROVED, VACATED, SETTLED, REJECTED, CANCELLED, REPLACED;
 
         public boolean isOpen() {
-            return this == NOTICE_GIVEN || this == APPROVED;
+            return this == NOTICE_GIVEN || this == APPROVED || this == VACATED;
         }
     }
 
-    public static final java.util.List<Status> OPEN = java.util.List.of(Status.NOTICE_GIVEN, Status.APPROVED);
+    public static final java.util.List<Status> OPEN =
+            java.util.List.of(Status.NOTICE_GIVEN, Status.APPROVED, Status.VACATED);
 }

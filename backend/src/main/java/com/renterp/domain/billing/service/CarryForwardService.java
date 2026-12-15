@@ -86,9 +86,22 @@ public class CarryForwardService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void carryInto(TenantBill bill) {
+        carryInto(bill, bill.getBillingMonthBs());
+    }
+
+    /**
+     * Batch 38: a settlement bill takes every other unpaid bill of the tenancy,
+     * the vacate month's own bill included (CR-17: once the settlement bill is
+     * sent the older bills lock and their balance moves onto it).
+     */
+    public static final String ALL_MONTHS = "9999-99";
+
+    /** As {@link #carryInto(TenantBill)}, taking unpaid bills of months before {@code beforeMonth}. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void carryInto(TenantBill bill, String beforeMonth) {
         // Older bills first (lock order: older, then newer).
         List<TenantBill> older = new ArrayList<>();
-        for (TenantBill locked : bills.findCarryableForUpdate(bill.getMembershipId(), bill.getBillingMonthBs())) {
+        for (TenantBill locked : bills.findCarryableForUpdate(bill.getMembershipId(), beforeMonth)) {
             if (!locked.getId().equals(bill.getId())) {
                 older.add(locked);
             }

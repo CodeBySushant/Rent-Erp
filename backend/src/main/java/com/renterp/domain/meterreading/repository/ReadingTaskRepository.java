@@ -19,6 +19,18 @@ public interface ReadingTaskRepository extends JpaRepository<ReadingTask, UUID> 
 
     Optional<ReadingTask> findFirstByMeterIdAndStatusIn(UUID meterId, Collection<Status> statuses);
 
+    /** Batch 38: tasks are per kind (a meter can have a move-in task and a closing task). */
+    Optional<ReadingTask> findFirstByMeterIdAndKindAndStatusIn(UUID meterId, ReadingTask.Kind kind,
+                                                               Collection<Status> statuses);
+
+    /** Batch 38 (MR-008): the closing task of a meter for one vacate date. */
+    Optional<ReadingTask> findFirstByMeterIdAndKindAndMoveInBsAndStatusIn(UUID meterId, ReadingTask.Kind kind,
+                                                                         String moveInBs,
+                                                                         Collection<Status> statuses);
+
+    List<ReadingTask> findByPropertyIdAndKindAndMoveInBsAndStatusIn(UUID propertyId, ReadingTask.Kind kind,
+                                                                    String moveInBs, Collection<Status> statuses);
+
     List<ReadingTask> findByPropertyIdAndStatusInOrderByCreatedAtAsc(UUID propertyId, Collection<Status> statuses);
 
     List<ReadingTask> findByMembershipIdInAndStatusInOrderByCreatedAtAsc(Collection<UUID> membershipIds,

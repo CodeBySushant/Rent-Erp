@@ -78,6 +78,11 @@ public class Property extends BaseAuditEntity {
     @Builder.Default
     private short vacancyNoticePeriodDays = 30;
 
+    /** Batch 38 (CR-54): days before the vacate date that the closing reading task opens. */
+    @Column(name = "move_day_task_days", nullable = false)
+    @Builder.Default
+    private short moveDayTaskDays = 2;
+
     @Column(name = "move_out_day_chargeable", nullable = false)
     @Builder.Default
     private boolean moveOutDayChargeable = true;

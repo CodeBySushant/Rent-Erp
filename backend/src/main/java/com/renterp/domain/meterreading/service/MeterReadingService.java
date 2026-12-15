@@ -39,8 +39,9 @@ public class MeterReadingService {
     // owning domains (tenants, vacancy, room assignments) aren't built yet. Internal
     // event flows (replacement, coverage) still write REPLACEMENT_*/COVERAGE_ANCHOR/
     // CORRECTION directly via package-visible helpers, bypassing this gate.
+    // Batch 38: VACANCY is the move-out closing reading. It is created only by
+    // the closing reading task (submitClosingReading), never posted directly.
     private static final Set<ReadingType> DEFERRED_TYPES = EnumSet.of(
-            ReadingType.VACANCY,
             ReadingType.DEPARTURE_TOPUP,
             ReadingType.GAP_ABSORBED
     );
@@ -81,6 +82,22 @@ public class MeterReadingService {
 
     @Transactional
     public MeterReadingResponse submitReading(UUID meterId, SubmitReadingRequest request) {
+        return submit(meterId, request, false);
+    }
+
+    /**
+     * Batch 38: a move-out closing reading (VACANCY), sent through its reading
+     * task. The same checks as any reading, except the client-type gate.
+     */
+    @Transactional
+    public MeterReadingResponse submitClosingReading(UUID meterId, SubmitReadingRequest request) {
+        if (request.getReadingType() != ReadingType.VACANCY) {
+            throw new InvalidOperationException("A closing reading is a VACANCY reading");
+        }
+        return submit(meterId, request, true);
+    }
+
+    private MeterReadingResponse submit(UUID meterId, SubmitReadingRequest request, boolean closing) {
         log.debug("Submit reading — meter: {}, type: {}, value: {}, date: {}, rolloverConfirmed: {}",
                 meterId, request.getReadingType(), request.getReadingValue(),
                 request.getReadingDateBs(), request.isRolloverConfirmed());
@@ -88,7 +105,9 @@ public class MeterReadingService {
         // C2: the meter row is locked for the rest of the transaction, so two
         // submissions on one meter are handled one after the other.
         Meter meter = lockActiveMeter(meterId);
-        gateReadingType(request.getReadingType());
+        if (!closing) {
+            gateReadingType(request.getReadingType());
+        }
 
         // C2: one reading waits for confirmation at a time. A second pending
         // reading was checked against the same "previous" value and, confirmed in
